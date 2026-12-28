@@ -174,7 +174,7 @@ export class Model extends DurableObject {
       missing: ["MFL_APIKEY", "ODDS_KEY"].filter((k) => !this.env[k]), lastSent: this.sql.exec("SELECT at,d,ok,reply FROM sent WHERE week=? AND kind='lineup' ORDER BY at DESC LIMIT 1", w).toArray()[0] || null, alerts: this.get("subs", []).length, mflPage: `${this.env.MFL_BASE}/${this.env.MFL_YEAR}/options?L=${this.env.MFL_LEAGUE}&O=02` };
   }
   async submitLineup(ids) {
-    const w = this.week(), P = this.get("now:" + w, []), by = new Map(P.map((p) => [p.id, p])), now = this.now(), mine = this.get("mine:" + w, []), T = ids.map((i) => by.get(i)), n = {};
+    const w = this.week(), P = this.get("now:" + w, []), by = new Map(P.map((p) => [p.id, p])), now = this.now(), mine = this.get("mine:" + w, []), T = ids.map((i) => by.get(i)), n = {}; if (mine.some((i) => !by.has(i))) throw new Error("Some of your starters have already played, and the app has no saved salary for them. Make changes on MFL's lineup page.");
     if (ids.length !== 9 || new Set(ids).size !== 9 || T.some((p) => !p)) throw new Error("A lineup needs 9 different players from this week's pool."); T.forEach((p) => (n[p.pos] = (n[p.pos] || 0) + 1));
     if (n.QB !== 1 || n.DEF !== 1 || !(n.RB >= 2 && n.RB <= 3) || !(n.WR >= 3 && n.WR <= 4) || !(n.TE >= 1 && n.TE <= 2)) throw new Error("That isn't a legal set of positions.");
     if (T.reduce((a, p) => a + p.sal, 0) > 60000) throw new Error("That lineup is over the $60,000 cap.");
@@ -226,6 +226,7 @@ export class Model extends DurableObject {
   /** Once a week is over, save real scores next to what every source projected before kickoff. */
   async settle(w) {
     if (w < 1 || this.get("grade:" + w) || !this.sql.exec("SELECT 1 FROM proj WHERE week=? LIMIT 1", w).toArray().length) return; const G = this.games(w); if (!G.length || this.now() < G.at(-1).kick + 10 * HOUR) return;
+    if (this.sql.exec("SELECT COUNT(*) c FROM proj WHERE week=?", w).one().c < 150) return;                     // the app wasn't running for the whole week
     await this.feed("Grading", async () => {
       const A = {}; for (const p of list((await this.mfl("playerScores", { W: w })).playerScores?.playerScore)) if (p.score !== "") A[pad5(p.id)] = num(p.score); if (Object.keys(A).length < 150) throw new Error("scores aren't final yet");
       const R = this.sql.exec("SELECT id,d FROM proj WHERE week=?", w).toArray().map((r) => ({ id: r.id, ...JSON.parse(r.d), act: A[r.id] ?? 0, played: r.id in A })), src = { Model: "proj", FantasyPros: "fp", "MFL projections": "mfl" }, out = {};
