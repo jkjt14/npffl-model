@@ -1,0 +1,16 @@
+import test from "node:test"; import assert from "node:assert/strict"; import { assign, byes, plan, reach, seeds } from "../web/playoffs.js"; import { rng } from "../web/engine.js"; import { round, pointsAllowed, readStats } from "../worker/challenge.js";
+const R = rng(2), T = "DEN BUF BAL KCC LAC HOU PIT DET PHI TBB LAR MIN WAS GBP".split(" "), g = [["BUF", "PIT", 7], ["BAL", "HOU", 3], ["KCC", "LAC", 1], ["PHI", "GBP", 4], ["TBB", "WAS", 3], ["LAR", "MIN", -1]].map(([home, away, spread]) => ({ home, away, spread })), seed = { DEN: 1, BUF: 2, BAL: 3, KCC: 4, LAC: 5, HOU: 6, PIT: 7, DET: 1, PHI: 2, TBB: 3, LAR: 4, MIN: 5, WAS: 6, GBP: 7 }, rate = Object.fromEntries(T.map((t) => [t, 0]));
+const pool = T.flatMap((t) => [["QB", 1, 20], ["RB", 2, 11], ["WR", 3, 12], ["TE", 1, 9], ["DEF", 1, 6]].flatMap(([p, k, m]) => Array.from({ length: k }, (_, i) => { const b = m + (R() - 0.5) * 8; return { id: t + p + i, pos: p, team: t, proj: ["DEN", "DET"].includes(t) ? 0 : b, base: b }; })));
+const legal = (l) => { const n = { QB: 0, RB: 0, WR: 0, TE: 0, DEF: 0 }; l.forEach((i) => n[pool.find((p) => p.id === i).pos]++); return n.QB <= 1 && n.DEF <= 1 && Math.max(0, n.RB - 2) + Math.max(0, n.WR - 3) + Math.max(0, n.TE - 1) <= 1; };
+test("the bracket always narrows 12, 8, 4, 2", () => { const P = reach(g, ["DEN", "DET"], seed, rate, 0, 2000);[12, 8, 4, 2].forEach((n, q) => assert.ok(Math.abs(Object.values(P).reduce((a, p) => a + p[q], 0) - n) < 1e-6)); });
+test("every round is legal, nobody plays twice, choices are respected", () => {
+  const P = reach(g, ["DEN", "DET"], seed, rate, 0, 2000), a = plan(pool, P, 0), all = Object.values(a.rounds).flat(); assert.equal(new Set(all).size, all.length); for (const l of Object.values(a.rounds)) { assert.equal(l.length, 9); assert.ok(legal(l)); }
+  const w = a.rounds.WC, b = plan(pool, P, 0, { used: w }); assert.ok(!Object.values(b.rounds).flat().some((i) => w.includes(i))); assert.ok(!plan(pool, P, 0, { hold: [w[0]] }).rounds.WC.includes(w[0])); const s = a.rounds.SB.find((i) => !/DEN|DET/.test(i)); assert.ok(plan(pool, P, 0, { start: [s] }).rounds.WC.includes(s));
+});
+test("the assignment is the true best (brute force on a small case)", () => {
+  for (let t = 0; t < 30; t++) { const pl = Array.from({ length: 6 }, (_, i) => ({ id: "x" + i, pos: i < 3 ? "QB" : "DEF", v: [1 + R() * 20, 1 + R() * 20] })), v = assign(pl, 2).reduce((s, l, r) => s + l.reduce((a, i) => a + pl.find((p) => p.id === i).v[r], 0), 0); let best = 0; const two = (o) => { for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) if (i !== j) o(i, j); }; two((a, b) => two((c, d) => { best = Math.max(best, pl[a].v[0] + pl[b].v[1] + pl[3 + c].v[0] + pl[3 + d].v[1]); })); assert.ok(Math.abs(v - best) < 1e-9); }
+});
+test("rounds advance and points allowed follow the contest rules", () => {
+  const G = [{ type: "WC", kick: 100, hs: null, as: null, week: 19, home: "A", away: "B" }]; assert.equal(round([], 0), null); assert.equal(round(G, 0).name, "WC"); G[0].hs = 3; G[0].as = 0; assert.equal(round(G, 1e9).name, "DIV"); assert.equal(round(G, 1e9).games.length, 0);
+  assert.deepEqual([0, 6, 13, 21, 27, 34, 45, 46].map(pointsAllowed), [7, 5, 3, 1, 0, -1, -3, -5]);
+});

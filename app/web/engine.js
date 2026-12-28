@@ -1,5 +1,5 @@
 // The NPFFL engine, shared by the cloud service and the phone. Mirrors the Python in /engine (app/test checks they agree).
-export const VERSION = "1.5";      // raise with every release: the phone reloads itself when the server is newer
+export const VERSION = "1.6";      // raise with every release: the phone reloads itself when the server is newer
 const NEG = -1e9;
 
 /* ---------- names and teams ---------- */
@@ -79,20 +79,21 @@ export function expectedStats(m) {
   if (m.player_anytime_td) o.td = Math.max(0, -0.00797 + 0.82535 * -Math.log(1 - clip(m.player_anytime_td[1], 0.01, 0.95)));
   return o;
 }
-export function propPoints(pos, s) {
+export function propPoints(pos, s, c = { py: 0.025, pt: 4, rec: 0.5, te: 1 }) {
   const d = (x, y) => (has(x) ? x : y); let p = null;
-  if (pos === "QB" && has(s.py) && has(s.pt)) p = 0.025 * s.py + 4 * s.pt - 1.5 + 0.1 * d(s.ry, 10) + 6 * d(s.td, 0.1) - 0.4;
-  if (pos === "RB" && has(s.ry) && has(s.td)) p = 0.1 * s.ry + 0.05 * d(s.cy, 10) + 0.5 * d(s.rc, 1.2) + 6 * s.td - 0.1;
-  if ((pos === "WR" || pos === "TE") && has(s.cy) && has(s.td)) p = 0.05 * s.cy + (pos === "TE" ? 1 : 0.5) * d(s.rc, s.cy / 11.5) + 6 * s.td - 0.05;
+  if (pos === "QB" && has(s.py) && has(s.pt)) p = c.py * s.py + c.pt * s.pt - 1.5 + 0.1 * d(s.ry, 10) + 6 * d(s.td, 0.1) - 0.4;
+  if (pos === "RB" && has(s.ry) && has(s.td)) p = 0.1 * s.ry + 0.05 * d(s.cy, 10) + c.rec * d(s.rc, 1.2) + 6 * s.td - 0.1;
+  if ((pos === "WR" || pos === "TE") && has(s.cy) && has(s.td)) p = 0.05 * s.cy + (pos === "TE" ? c.te : c.rec) * d(s.rc, s.cy / 11.5) + 6 * s.td - 0.05;
   return p;
 }
 
 /* ---------- projection ---------- */
 // p: { pos, imp, oimp, rank, stats }. Returns { proj, basis, props, second }
-export function project(p, W) {
+// Pass p.second to blend with something other than the expert ranking (the Playoff Challenge uses recent games).
+export function project(p, W, scoring) {
   if (p.pos === "DEF") return has(p.oimp) ? { proj: Math.max(0, W.def[0] + W.def[1] * p.oimp), basis: "vegas" } : { proj: null, basis: "" };
-  const di = has(p.imp) ? p.imp - 22.5 : null, props = propPoints(p.pos, p.stats || {}); let second = null;
-  if (has(p.rank) && p.rank < 120) { const k = W.rank[p.pos]; second = Math.max(0.1, k[0] + k[1] * Math.log(p.rank) + k[2] * Math.sqrt(p.rank)); }
+  const di = has(p.imp) ? p.imp - 22.5 : null, props = propPoints(p.pos, p.stats || {}, scoring); let second = p.second ?? null;
+  if (second == null && has(p.rank) && p.rank < 120 && W.rank[p.pos]) { const k = W.rank[p.pos]; second = Math.max(0.1, k[0] + k[1] * Math.log(p.rank) + k[2] * Math.sqrt(p.rank)); }
   const run = (key, x) => { const c = W.blend[key][p.pos]; return { proj: Math.max(0, x.reduce((a, v, i) => a + v * c[i + 1], c[0])), basis: key, props, second }; };
   if (di == null) return { proj: null, basis: "", props, second };
   if (second != null && props != null) return run("second+props+di", [second, props, di]);

@@ -40,7 +40,7 @@ def plan(pool, contest, reach, rnd, used=(), save=1.):
     for r in range(R):
         def add(mask, b): a = np.zeros(n*R); a[r*n:(r+1)*n] = mask; rows.append(a); lo.append(0); hi.append(b)
         for p, _, most in contest.slots: add(d.pos.eq(p), most)
-        add(d.pos.isin(["RB","WR","TE"]), 7)
+        for g, b in ((["RB","WR","TE"], 7), (["RB","WR"], 6), (["RB","TE"], 4), (["WR","TE"], 5)): add(d.pos.isin(g), b)   # one flex, not three
     A = sp.vstack([sp.csr_matrix(np.array(rows)), sp.hstack([sp.eye(n)]*R)]).tocsr()
     s = milp(-np.concatenate(V), constraints=LinearConstraint(A, lo + [0]*n, hi + [1]*n), integrality=np.ones(n*R), bounds=Bounds(0, 1))
     x = s.x.reshape(R, n) > .5

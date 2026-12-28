@@ -13,7 +13,7 @@
   "vars": {
     "MFL_YEAR": "2026", "MFL_LEAGUE": "35410", "MFL_FRANCHISE": "0010", "MFL_UA": "PFFLCLIENT/1.0",
     "MFL_BASE": "https://www46.myfantasyleague.com", "MFL_API_BASE": "https://api.myfantasyleague.com",
-    "ODDS_BASE": "https://api.the-odds-api.com", "RAW_BASE": "https://raw.githubusercontent.com",
+    "ODDS_BASE": "https://api.the-odds-api.com", "RAW_BASE": "https://raw.githubusercontent.com", "FILE_BASE": "https://github.com",
     "SEASON_START": "2026-09-08", "POOL_LAST": "18", "PUSH_SUBJECT": "https://github.com/jkjt14/npffl-model"
   }
 }

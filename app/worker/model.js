@@ -4,6 +4,7 @@ import { FULLTEAM, bestLineups, expectedStats, findName, nameKey, normCdf, parse
 import W from "../web/weights.js";
 import SEED from "./seed.js";
 import { newKeys, send } from "./push.js";
+import * as PO from "./challenge.js";
 
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR, POS = { QB: "QB", RB: "RB", WR: "WR", TE: "TE", Def: "DEF", DEF: "DEF" };
 const PROPS = "player_pass_yds,player_pass_tds,player_rush_yds,player_receptions,player_reception_yds,player_anytime_td", COST = 6, KEEP = 30;
@@ -53,8 +54,8 @@ export class Model extends DurableObject {
     if (!r.ok) throw new Error(`${what} answered ${r.status}`); return r;
   }
   /** A public file from GitHub, or null when it hasn't changed since we last used it. */
-  async raw(path, what, tag) {
-    const old = this.get(tag), r = await fetch(this.env.RAW_BASE + path, { headers: old ? { "If-None-Match": old } : {}, signal: AbortSignal.timeout(25000) }).catch(() => { throw new Error(`${what} didn't answer`); });
+  async raw(path, what, tag, base = this.env.RAW_BASE) {
+    const old = this.get(tag), r = await fetch(base + path, { headers: old ? { "If-None-Match": old } : {}, signal: AbortSignal.timeout(25000) }).catch(() => { throw new Error(`${what} didn't answer`); });
     if (r.status === 304) return null; if (!r.ok) throw new Error(`${what} answered ${r.status}`); return { text: await r.text(), done: () => { const e = r.headers.get("etag"); if (e) this.put(tag, e); } };
   }
   async mfl(type, extra = {}, open = false) {
@@ -77,7 +78,7 @@ export class Model extends DurableObject {
     if (rows.length < 200) throw new Error("NFL schedule came back short");
     const G = rows.map((r) => {
       const h = team(r.home_team), a = team(r.away_team), n = (x) => (x === "" || x === "NA" || x == null ? null : Number(x)), sp = n(r.spread_line), tot = n(r.total_line), H = ml(r.home_moneyline), A = ml(r.away_moneyline);
-      return { id: `${a},${h}`, week: Number(r.week), type: r.game_type, home: h, away: a, kick: etToUtc(r.gameday, r.gametime || "13:00"), spread: sp, total: tot, hs: n(r.home_score), as: n(r.away_score), roof: r.roof, wind: n(r.wind), ph: H && A ? H / (H + A) : sp != null ? normCdf(sp / 13.86) : 0.5 };
+      return { id: `${a},${h}`, week: Number(r.week), type: r.game_type, home: h, away: a, kick: etToUtc(r.gameday, r.gametime || "13:00"), spread: sp, total: tot, hs: n(r.home_score), as: n(r.away_score), neutral: r.location === "Neutral", roof: r.roof, wind: n(r.wind), ph: H && A ? H / (H + A) : sp != null ? normCdf(sp / 13.86) : 0.5 };
     });
     this.put("games", G); f.done(); return note();
   }
@@ -147,13 +148,13 @@ export class Model extends DurableObject {
 
   /* ---------- schedule ---------- */
   async tick() {
-    if (this.busy) return this.busy; const w = this.week(); if (w > 18 && this.get("games")) return;
+    if (this.busy) return this.busy; const w = this.week(); if (w > 18) return (this.busy = PO.tick(this).finally(() => (this.busy = null)));
     this.busy = (async () => {
       const now = this.now(), next = this.games(w).find((g) => g.kick > now), near = next && next.kick - now < 2.5 * HOUR, every = near ? 10 * MIN : 3 * HOUR, due = next ? propsDue(this.games(w), this.get("props:" + w, {}), now) : [];
       const retry = this.get("propsTry", 0); if (this.age("tick") >= every - MIN || (due.length && now - retry > 9 * MIN)) { this.put("tick", 1); await this.pull(w, "due"); }
     })().finally(() => (this.busy = null)); return this.busy;
   }
-  async refresh(props) { const w = this.week(); while (this.busy) await this.busy; this.busy = this.pull(w, props ? "force" : "").finally(() => (this.busy = null)); await this.busy; return this.state(); }
+  async refresh(props) { const w = this.week(); while (this.busy) await this.busy; this.busy = (w > 18 ? PO.pull(this, props) : this.pull(w, props ? "force" : "")).finally(() => (this.busy = null)); await this.busy; return this.state(); }
   async pull(w, props) {
     await this.feed("Schedule and betting lines", () => this.loadGames()); if (!this.games(w).length) return; await this.kicks(w);
     if (this.age("players") > DAY) await this.feed("Player list", () => this.loadPlayers());
@@ -186,8 +187,10 @@ export class Model extends DurableObject {
 
   /* ---------- screens ---------- */
   /** Everything the phone asks for, already as text, so the front door stays far under its CPU limit. */
-  async call(name, arg) { if (!["state", "refresh", "submitLineup", "pickem", "submitPicks", "live", "report", "pushKey", "subscribe", "backup"].includes(name)) throw new Error("Not found"); return JSON.stringify(await this[name](arg)); }
-  backup() { const kv = {}; for (const r of this.sql.exec("SELECT k,v FROM kv WHERE k LIKE 'props:%' OR k LIKE 'rank:%' OR k LIKE 'mflp:%' OR k LIKE 'grade:%' OR k = 'games'").toArray()) kv[r.k] = JSON.parse(r.v); return { season: this.env.MFL_YEAR, at: this.now(), projections: this.sql.exec("SELECT week,id,d,at FROM proj").toArray().map((r) => ({ week: r.week, id: r.id, at: r.at, ...JSON.parse(r.d) })), sent: this.sql.exec("SELECT * FROM sent").toArray(), ...kv }; }
+  async call(name, arg) { if (!["state", "refresh", "submitLineup", "pickem", "submitPicks", "live", "report", "pushKey", "subscribe", "backup", "challenge", "saveChallenge"].includes(name)) throw new Error("Not found"); return JSON.stringify(await this[name](arg)); }
+  challenge() { return PO.view(this); }
+  saveChallenge(b) { return PO.save(this, b); }
+  backup() { const kv = {}; for (const r of this.sql.exec("SELECT k,v FROM kv WHERE k LIKE 'props:%' OR k LIKE 'rank:%' OR k LIKE 'mflp:%' OR k LIKE 'grade:%' OR k = 'games' OR k = 'po:saved'").toArray()) kv[r.k] = JSON.parse(r.v); return { season: this.env.MFL_YEAR, at: this.now(), projections: this.sql.exec("SELECT week,id,d,at FROM proj").toArray().map((r) => ({ week: r.week, id: r.id, at: r.at, ...JSON.parse(r.d) })), sent: this.sql.exec("SELECT * FROM sent").toArray(), ...kv }; }
   state(seen) {
     const stamp = [VERSION, this.week(), ...["now:", "mine:", "sal:"].map((k) => this.age(k + this.week())).map((a) => (a === Infinity ? 0 : this.now() - a)), this.get("subs", []).length].join("-"); if (seen && seen === stamp) return { version: VERSION, same: true, now: this.now() };
     const w = this.week(), P = this.get("now:" + w, []), mine = this.get("mine:" + w, []), now = this.now(), G = this.games(w), have = this.get("props:" + w, {}), can = propsDue(G, have, now, true);

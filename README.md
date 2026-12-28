@@ -3,6 +3,7 @@
 The NPFFL lineup model and its phone app. Everything runs in one Cloudflare Worker; no spreadsheet, no uploads.
 
 - `app/web` – the app, plus `engine.js` (projections, lineup solver, pool odds), shared by the phone and the server
+- `app/web/playoffs.js`, `app/worker/challenge.js` – the Playoff Challenge: bracket odds, one-and-done plan, saved lineups (used players)
 - `app/worker` – sign-in, feeds, schedule, storage, MFL submit, alerts, weekly grading
 - `engine`, `tools/train.py`, `data` – Python training and backtest; writes the weights both sides use
 - `engine/planner.py` – Playoff Challenge one-and-done planner
@@ -14,6 +15,9 @@ Before rankings are out, MFL's projections stand in. A player ranked for 8+ poin
 ## Schedule
 Checks every 5 minutes. Feeds refresh every 3 hours, every 10 minutes within 2.5 hours of a kickoff.
 Prop lines are bought once per game (6 credits), about an hour before each game day's first kickoff; it keeps 30 credits in reserve and, when short, buys the highest-scoring games first. MFL's kickoff times decide locks.
+
+## Playoff Challenge
+Opens when the Wild Card games are posted. Projections blend player lines, the last eight games and team totals in the contest's scoring. Every spot locks at a round's first kickoff, so the whole round's lines are bought about an hour before it. Lineups are saved here only to track used players; the entry itself goes in on the contest site.
 
 ## Secrets (Cloudflare > npffl-model > Settings > Variables and Secrets)
 `APP_PASSCODE`, `MFL_APIKEY`, `ODDS_KEY`. Never in this repo.

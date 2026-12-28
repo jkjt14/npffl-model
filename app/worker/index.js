@@ -43,6 +43,8 @@ export default {
         case "POST /api/lineup": return json(await model.call("submitLineup", (body.ids || []).map(String)));
         case "GET /api/pickem": return json(await model.call("pickem"));
         case "POST /api/pickem": return json(await model.call("submitPicks", body.picks || {}));
+        case "GET /api/challenge": return json(await model.call("challenge"));
+        case "POST /api/challenge": return json(await model.call("saveChallenge", body));
         case "GET /api/live": return json(await model.call("live"));
         case "GET /api/report": return json(await model.call("report"));
         case "GET /api/backup": { const r = json(await model.call("backup")); r.headers.set("content-disposition", `attachment; filename="npffl-${env.MFL_YEAR}.json"`); return r; }
