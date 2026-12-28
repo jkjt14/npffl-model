@@ -1,16 +1,28 @@
 # npffl-model
 
-One projection engine, two contests.
+The NPFFL lineup model and its phone app. Everything runs in one Cloudflare Worker; no spreadsheet, no uploads.
 
-| | NPFFL season | Playoff Challenge |
-|---|---|---|
-| Limit | $60,000 salary cap | each player once |
-| Passing TD / catch | 4 / 0.5 (TE 1) | 6 / 1 |
-| Optimizer | `engine/lineup.py` | `engine/planner.py` |
+- `app/web` – the app, plus `engine.js` (projections, lineup solver, pool odds), shared by the phone and the server
+- `app/worker` – sign-in, feeds, schedule, storage, MFL submit, alerts, weekly grading
+- `engine`, `tools/train.py`, `data` – Python training and backtest; writes the weights both sides use
+- `engine/planner.py` – Playoff Challenge one-and-done planner
 
-Shared: `props.py` (lines to stats), `project.py` (blend), `contests.py` (every scoring and roster difference).
+## How a projection is made
+Player prop lines + expert ranking + Vegas team total, weighted per position. Defenses use the opponent's expected score.
+Before rankings are out, MFL's projections stand in. A likely starter with no line near kickoff is cut to 25%.
 
-- `python tools/train.py` refits `engine/weights.json` and prints a leave-one-season-out check.
-- `python -m pytest -q` runs the tests.
-- Keys never go in this repo. They live in GitHub Actions / Cloudflare secrets only.
-- The planner uses public data only. It never reads contest entries.
+## Schedule
+Checks every 5 minutes. Feeds refresh every 3 hours, every 10 minutes within 2.5 hours of a kickoff.
+Prop lines are bought once per game (6 credits), about an hour before each game day's first kickoff; it stops at 30 credits left.
+
+## Secrets (Cloudflare > npffl-model > Settings > Variables and Secrets)
+`APP_PASSCODE`, `MFL_APIKEY`, `ODDS_KEY`. Never in this repo.
+
+## Fair play
+Other teams' players and picks are discarded on the server until their game kicks off. They are never stored or shown before that.
+
+## New season
+In `wrangler.jsonc` set `MFL_YEAR`, `MFL_LEAGUE`, `MFL_BASE` and `SEASON_START` (the Tuesday before week 1).
+
+## Tests
+`python -m pytest -q` and `cd app && npm test`

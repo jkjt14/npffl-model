@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>FlatFootWorks</title>
+<meta name="theme-color" content="#0f4d92"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="FlatFootWorks">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png"><link rel="icon" href="/icon-180.png">
+<link rel="preload" href="/barlow-600.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header><h1 id="title">FlatFootWorks</h1><button id="refresh" type="button">Refresh</button><p id="sub"></p></header>
+<main id="main" tabindex="-1"><p class="empty">Loading the latest numbers.</p></main>
+<nav aria-label="Screens"><button data-tab="lineup">Lineup</button><button data-tab="picks">Pick'em</button><button data-tab="live">Live</button><button data-tab="report">Report</button></nav>
+<dialog id="ask"><form method="dialog"><h2 id="askT"></h2><div id="askB"></div><div class="row"><button value="no" class="quiet">Not yet</button><button value="yes" id="askY" class="go"></button></div></form></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

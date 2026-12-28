@@ -30,3 +30,4 @@ if __name__ == "__main__":
         out[c.name] = fit(X, c)
     W.write_text(json.dumps(out, indent=1))
     if "--save" in sys.argv: X.to_parquet("/tmp/loso.parquet")
+    (W.parents[1]/"app/web/weights.js").write_text("// Written by tools/train.py\nexport default " + json.dumps(out["npffl"]) + ";\n")

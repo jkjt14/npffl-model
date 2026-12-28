@@ -1,0 +1,19 @@
+{
+  "name": "npffl-model",
+  "main": "app/worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "assets": { "directory": "./app/web", "binding": "ASSETS", "run_worker_first": true },
+  "durable_objects": { "bindings": [{ "name": "MODEL", "class_name": "Model" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Model"] }],
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // Nothing secret here. MFL_APIKEY, ODDS_KEY and APP_PASSCODE are added in Cloudflare as secrets.
+  "vars": {
+    "MFL_YEAR": "2026", "MFL_LEAGUE": "35410", "MFL_FRANCHISE": "0010", "MFL_UA": "PFFLCLIENT/1.0",
+    "MFL_BASE": "https://www46.myfantasyleague.com", "MFL_API_BASE": "https://api.myfantasyleague.com",
+    "ODDS_BASE": "https://api.the-odds-api.com", "RAW_BASE": "https://raw.githubusercontent.com",
+    "SEASON_START": "2026-09-08", "POOL_LAST": "18", "PUSH_SUBJECT": "https://github.com/jkjt14/npffl-model"
+  }
+}
