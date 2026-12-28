@@ -9,11 +9,11 @@ The NPFFL lineup model and its phone app. Everything runs in one Cloudflare Work
 
 ## How a projection is made
 Player prop lines + expert ranking + Vegas team total, weighted per position. Defenses use the opponent's expected score.
-Before rankings are out, MFL's projections stand in. A likely starter with no line near kickoff is cut to 25%.
+Before rankings are out, MFL's projections stand in. A player ranked for 8+ points with no line of any kind near kickoff is treated as out (93% of them scored zero in 2023-26); one with a single line is halved.
 
 ## Schedule
 Checks every 5 minutes. Feeds refresh every 3 hours, every 10 minutes within 2.5 hours of a kickoff.
-Prop lines are bought once per game (6 credits), about an hour before each game day's first kickoff; it stops at 30 credits left.
+Prop lines are bought once per game (6 credits), about an hour before each game day's first kickoff; it keeps 30 credits in reserve and, when short, buys the highest-scoring games first. MFL's kickoff times decide locks.
 
 ## Secrets (Cloudflare > npffl-model > Settings > Variables and Secrets)
 `APP_PASSCODE`, `MFL_APIKEY`, `ODDS_KEY`. Never in this repo.
@@ -23,6 +23,9 @@ Other teams' players and picks are discarded on the server until their game kick
 
 ## New season
 In `wrangler.jsonc` set `MFL_YEAR`, `MFL_LEAGUE`, `MFL_BASE` and `SEASON_START` (the Tuesday before week 1).
+
+## Releases and backup
+Every push to `main` deploys. Raise `VERSION` in `app/web/engine.js` so phones reload. Report > Download a backup saves the season's projections, lines and grades for the next refit.
 
 ## Tests
 `python -m pytest -q` and `cd app && npm test`

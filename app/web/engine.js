@@ -1,5 +1,5 @@
 // The NPFFL engine, shared by the cloud service and the phone. Mirrors the Python in /engine (app/test checks they agree).
-export const VERSION = "1.3";      // raise with every release: the phone reloads itself when the server is newer
+export const VERSION = "1.4";      // raise with every release: the phone reloads itself when the server is newer
 const NEG = -1e9;
 
 /* ---------- names and teams ---------- */
@@ -7,6 +7,12 @@ export function nameKey(n) {
   n = String(n || "");
   if (n.includes(",")) { const [a, ...b] = n.split(","); n = b.join(",").trim() + " " + a.trim(); }
   return n.toLowerCase().replace(/[^a-z ]/g, "").replace(/\b(jr|sr|ii|iii|iv|v)\b/g, "").split(/\s+/).filter(Boolean).join(" ");
+}
+// Sportsbooks and rankings use other first names than MFL (Kenny/Kenneth, Chig/Chigoziem). Exact name first; otherwise the
+// same last name and first three letters. `spare` holds names nobody matched exactly.
+const ALIAS = { "marquise brown": "hollywood brown", "bam knight": "zonovan knight" };
+export function findName(k, table, spare) {
+  if (table[k]) return k; if (ALIAS[k] && table[ALIAS[k]]) return ALIAS[k]; const l = k.split(" ").at(-1), c = spare.filter((n) => n.slice(0, 3) === k.slice(0, 3) && n.split(" ").at(-1) === l); return c.length === 1 ? c[0] : null;
 }
 const TM = { GB: "GBP", KC: "KCC", NE: "NEP", NO: "NOS", SF: "SFO", TB: "TBB", LV: "LVR", JAX: "JAC", LA: "LAR", WSH: "WAS", ARZ: "ARI" };
 export const team = (t) => { t = String(t || "").toUpperCase(); return TM[t] || t; };

@@ -8,7 +8,7 @@ const YEAR = 31536000, enc = new TextEncoder();
 const key = (env) => crypto.subtle.importKey("raw", enc.encode("npffl-session:" + env.APP_PASSCODE), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 const HEAD = { "x-frame-options": "DENY", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-robots-tag": "noindex",
   "content-security-policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" };
-const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...HEAD } });
+const json = (o, status = 200) => new Response(typeof o === "string" ? o : JSON.stringify(o), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...HEAD } });
 const wrap = (r) => { r = new Response(r.body, r); for (const [k, v] of Object.entries(HEAD)) r.headers.set(k, v); return r; };
 
 async function signedIn(req, env) {
@@ -27,7 +27,8 @@ export default {
     if (p === "/login" && req.method === "POST") {
       if (!(await model.mayTry())) return page("Too many tries. Wait 15 minutes, then try again.", 429);
       const f = await req.formData().catch(() => null);
-      if (!f || !(await same(String(f.get("passcode") || ""), env.APP_PASSCODE))) { await model.failedTry(); return page("That passcode didn't match.", 401); }
+      if (!f || !(await same(String(f.get("passcode") || ""), env.APP_PASSCODE))) return page("That passcode didn't match.", 401);
+      await model.signedIn();
       const exp = String(Date.now() + YEAR * 1000), sig = b64(await crypto.subtle.sign("HMAC", await key(env), enc.encode(exp)));
       return new Response(null, { status: 303, headers: { location: "/", "set-cookie": `npffl=${exp}.${sig}; Path=/; Max-Age=${YEAR}; HttpOnly; Secure; SameSite=Strict`, ...HEAD } });
     }
@@ -37,15 +38,16 @@ export default {
     try {
       const body = req.method === "POST" ? await req.json() : {};
       switch (`${req.method} ${p}`) {
-        case "GET /api/state": return json(await model.state());
-        case "POST /api/refresh": return json(await model.refresh(!!body.props));
-        case "POST /api/lineup": return json(await model.submitLineup((body.ids || []).map(String)));
-        case "GET /api/pickem": return json(await model.pickem());
-        case "POST /api/pickem": return json(await model.submitPicks(body.picks || {}));
-        case "GET /api/live": return json(await model.live());
-        case "GET /api/report": return json(await model.report());
-        case "GET /api/push": return json({ key: await model.pushKey() });
-        case "POST /api/push": return json(await model.subscribe(body));
+        case "GET /api/state": return json(await model.call("state", url.searchParams.get("seen")));
+        case "POST /api/refresh": return json(await model.call("refresh", !!body.props));
+        case "POST /api/lineup": return json(await model.call("submitLineup", (body.ids || []).map(String)));
+        case "GET /api/pickem": return json(await model.call("pickem"));
+        case "POST /api/pickem": return json(await model.call("submitPicks", body.picks || {}));
+        case "GET /api/live": return json(await model.call("live"));
+        case "GET /api/report": return json(await model.call("report"));
+        case "GET /api/backup": { const r = json(await model.call("backup")); r.headers.set("content-disposition", `attachment; filename="npffl-${env.MFL_YEAR}.json"`); return r; }
+        case "GET /api/push": return json(`{"key":${await model.call("pushKey")}}`);
+        case "POST /api/push": return json(await model.call("subscribe", body));
       }
       return json({ error: "Not found" }, 404);
     } catch (e) { return json({ error: String(e.message || e).slice(0, 300) }, 500); }
