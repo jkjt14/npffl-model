@@ -1,6 +1,6 @@
 // The model's memory and schedule. One object holds everything: feeds, projections, history, alerts.
 import { DurableObject } from "cloudflare:workers";
-import { FULLTEAM, bestLineups, expectedStats, nameKey, normCdf, parseProps, playerSD, project, team, chalk, guessHidden } from "../web/engine.js";
+import { FULLTEAM, bestLineups, expectedStats, nameKey, normCdf, parseProps, playerSD, project, team, chalk, guessHidden, VERSION } from "../web/engine.js";
 import W from "../web/weights.js";
 import SEED from "./seed.js";
 import { newKeys, send } from "./push.js";
@@ -171,7 +171,7 @@ export class Model extends DurableObject {
   /* ---------- screens ---------- */
   state() {
     const w = this.week(), P = this.get("now:" + w, []), mine = this.get("mine:" + w, []), now = this.now(), G = this.games(w), have = this.get("props:" + w, {}), can = propsDue(G, have, now, true);
-    return { week: w, now, projAt: P.length ? now - this.age("now:" + w) : null, players: P.map(({ stats, note, ...p }) => ({ ...p, note, stats })), mine, swaps: mine.length ? this.swaps(P, mine) : [], games: G, feeds: this.get("feeds", {}), credits: this.get("credits"), propsReady: Object.keys(have).length, propsCost: can.length * COST,
+    return { version: VERSION, week: w, now, projAt: P.length ? now - this.age("now:" + w) : null, players: P.map(({ stats, note, ...p }) => ({ ...p, note, stats })), mine, swaps: mine.length ? this.swaps(P, mine) : [], games: G, feeds: this.get("feeds", {}), credits: this.get("credits"), propsReady: Object.keys(have).length, propsCost: can.length * COST,
       missing: ["MFL_APIKEY", "ODDS_KEY"].filter((k) => !this.env[k]), lastSent: this.sql.exec("SELECT at,d,ok,reply FROM sent WHERE week=? AND kind='lineup' ORDER BY at DESC LIMIT 1", w).toArray()[0] || null, alerts: this.get("subs", []).length, mflPage: `${this.env.MFL_BASE}/${this.env.MFL_YEAR}/options?L=${this.env.MFL_LEAGUE}&O=02` };
   }
   async submitLineup(ids) {

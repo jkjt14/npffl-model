@@ -32,7 +32,7 @@ export default {
       return new Response(null, { status: 303, headers: { location: "/", "set-cookie": `npffl=${exp}.${sig}; Path=/; Max-Age=${YEAR}; HttpOnly; Secure; SameSite=Strict`, ...HEAD } });
     }
     if (!(await signedIn(req, env))) return p.startsWith("/api/") ? json({ error: "Sign in again." }, 401) : page("", 401);
-    if (!p.startsWith("/api/")) return wrap(await env.ASSETS.fetch(req));
+    if (!p.startsWith("/api/")) { const r = wrap(await env.ASSETS.fetch(req)); r.headers.set("cache-control", "no-cache"); return r; }
     if (req.method === "POST" && !(req.headers.get("content-type") || "").startsWith("application/json")) return json({ error: "Bad request" }, 415);
     try {
       const body = req.method === "POST" ? await req.json() : {};

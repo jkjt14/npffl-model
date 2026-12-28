@@ -1,4 +1,5 @@
 // The NPFFL engine, shared by the cloud service and the phone. Mirrors the Python in /engine (app/test checks they agree).
+export const VERSION = "1.3";      // raise with every release: the phone reloads itself when the server is newer
 const NEG = -1e9;
 
 /* ---------- names and teams ---------- */
