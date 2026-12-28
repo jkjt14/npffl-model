@@ -1,0 +1,5 @@
+import test from "node:test"; import assert from "node:assert/strict"; import { guessHidden } from "../web/engine.js";
+const st = [["QB", 7000], ["RB", 9000], ["WR", 8000], ["WR", 7000], ["WR", 6000], ["TE", 5000], ["DEF", 4500], ["WR", 7200]].map(([pos, sal]) => ({ pos, sal }));   // $53,700 spent, must be an RB
+const pool = [["star", "RB", 11200, 21], ["fit", "RB", 6300, 9.9], ["cheap", "RB", 5300, 5.1], ["wr", "WR", 6300, 12], ["qb", "QB", 6000, 14]].map(([id, pos, sal, proj]) => ({ id, pos, sal, proj }));
+test("one hidden player is found from salary and open position", () => { const g = guessHidden(pool, st, 1); assert.equal(g.players[0].id, "fit"); assert.ok(g.players[0].p > 0.9); assert.ok(g.players.every((p) => ["fit", "cheap"].includes(p.id))); assert.ok(Math.abs(g.exp - 9.9) < 0.6); });
+test("no guess without every started salary", () => { assert.equal(guessHidden(pool, [...st.slice(0, 7), { pos: "WR" }], 1), null); assert.equal(guessHidden(pool, st.slice(0, 7), 1), null); });

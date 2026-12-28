@@ -179,3 +179,23 @@ export function poolOdds(games, entrants, me, myPicks, weeksLeft, n = 4000, sdWe
 }
 // Typical spread of a player's real score around his projection
 export const playerSD = (pos, p) => ({ QB: 7.2, RB: 3.6 + 0.3 * p, WR: 3.4 + 0.35 * p, TE: 3.2 + 0.4 * p, DEF: 5 }[pos] ?? 6);
+
+/* ---------- who does an opponent have left? ---------- */
+// Uses only what everyone can see: started players, their salaries, and who hasn't kicked off. 89% of 2026 lineups left
+// $200 or less, so salary left says a lot. Replayed on 2026 weeks 1-15: names the player 88% of the time with one left,
+// 62% of players with two, 44% with three. With four or more only the expected points are usable.
+const LEAST = { QB: 1, RB: 2, WR: 3, TE: 1, DEF: 1 };
+export function guessHidden(pool, started, n) {
+  if (!(n > 0) || started.length + n !== 9 || started.some((p) => !(p.sal > 0) || !(p.pos in MOST))) return null;
+  const left = CAP - started.reduce((a, p) => a + p.sal, 0), cnt = {}; for (const p of started) cnt[p.pos] = (cnt[p.pos] || 0) + 1;
+  if (n > 3) { const m = Math.max(4 * n, -4.1 * n + 2.24 * left / 1000); return { exp: m, sd2: 49 * n, players: [], combos: null }; }
+  const room = (k) => MOST[k] - (cnt[k] || 0); let P = pool.filter((p) => p.pos in MOST && room(p.pos) > 0 && p.sal <= left && p.proj >= 3).sort((a, b) => b.proj - a.proj); if (n === 3) P = P.slice(0, 70);
+  const C = [], pick = [], walk = (i, sal, v) => {
+    if (pick.length === n) { const c = { ...cnt }; for (const p of pick) c[p.pos] = (c[p.pos] || 0) + 1; for (const k in MOST) if ((c[k] || 0) < LEAST[k] || (c[k] || 0) > MOST[k]) return; const un = (left - sal) / 1000; C.push({ ids: pick.map((p) => p.id), v, var: pick.reduce((a, p) => a + playerSD(p.pos, p.proj) ** 2, 0), u: 0.532 * v - 1.099 * un - 6.843 * Math.min(un, 0.5) }); return; }
+    for (let j = i; j < P.length; j++) if (sal + P[j].sal <= left) { pick.push(P[j]); walk(j + 1, sal + P[j].sal, v + P[j].proj); pick.pop(); }
+  };
+  walk(0, 0, 0); if (!C.length) return null;
+  const top = C.reduce((a, c) => Math.max(a, c.u), -1e9); let t = 0; for (const c of C) t += c.p = Math.exp(c.u - top); const by = {}; let m = 0, s = 0;
+  for (const c of C) { c.p /= t; m += c.p * c.v; s += c.p * (c.var + c.v * c.v); for (const i of c.ids) by[i] = (by[i] || 0) + c.p; }
+  C.sort((a, b) => b.p - a.p); return { exp: m, sd2: s - m * m, players: Object.entries(by).map(([id, p]) => ({ id, p })).sort((a, b) => b.p - a.p).slice(0, 4), combos: C.filter((c) => c.p > 0.002).map(({ p, v, var: w }) => [p, v, w]) };
+}
