@@ -1,5 +1,5 @@
 // The NPFFL engine, shared by the cloud service and the phone. Mirrors the Python in /engine (app/test checks they agree).
-export const VERSION = "1.4";      // raise with every release: the phone reloads itself when the server is newer
+export const VERSION = "1.5";      // raise with every release: the phone reloads itself when the server is newer
 const NEG = -1e9;
 
 /* ---------- names and teams ---------- */
@@ -166,17 +166,22 @@ export function chalk(games, mine = {}, now = Date.now()) {
   return out;
 }
 // Chance to win the season pool. entrants: [{id, before, avg, picks:{game:[team,rank]}, active}] with only started games' picks for others.
-export function poolOdds(games, entrants, me, myPicks, weeksLeft, n = 4000, sdWeek = 11) {
+// e.gap is how far his weekly score usually lands from yours. People who both follow the favorites finish close together,
+// so your weeks rise and fall as one; only the gap between you is uncertain. [noise in his picks, points it costs a week, gap]
+const GAPS = [[0, 0, 0], [0.1, 0.2, 3.7], [0.2, 0.7, 5.7], [0.3, 1.6, 7.8], [0.4, 2.7, 9.8], [0.6, 5.3, 12.8], [0.8, 7.4, 15], [1, 9.1, 16.7], [1.3, 11.3, 18.4]];
+function habits(gap) { const g = clip(gap ?? 10, 0, 18.4), i = Math.max(1, GAPS.findIndex((r) => r[2] >= g)), [a, b] = [GAPS[i - 1], GAPS[i]], f = (g - a[2]) / (b[2] - a[2]); return { noise: a[0] + f * (b[0] - a[0]), cost: a[1] + f * (b[1] - a[1]), gap: g }; }
+export function poolOdds(games, entrants, me, myPicks, weeksLeft, n = 4000) {
+  const hab = entrants.map((e) => habits(e.gap)), mine = entrants.find((e) => e.id === me)?.avg || 0;
   const R = rng(17), w = entrants.map(() => 0), top3 = entrants.map(() => 0), exp = entrants.map(() => 0);
   const lg = games.map((g) => Math.log(clip(g.ph, 0.01, 0.99) / (1 - clip(g.ph, 0.01, 0.99))));
   for (let s = 0; s < n; s++) {
-    const homeWon = games.map((g) => (g.win ? g.win === g.home : R() < g.ph)), tot = entrants.map((e) => {
+    const homeWon = games.map((g) => (g.win ? g.win === g.home : R() < g.ph)), tot = entrants.map((e, k) => {
       let x = e.before; const p = e.id === me ? myPicks : e.picks;
       if (e.active || e.id === me) {
-        const hid = [], used = new Set(); games.forEach((g, i) => { const q = p[g.id]; if (q) { used.add(q[1]); if ((q[0] === g.home) === homeWon[i] && g.win !== "TIE") x += q[1]; } else if (!g.win && e.id !== me) hid.push([i, lg[i] + 0.6 * normal(R)]); });
+        const hid = [], used = new Set(); games.forEach((g, i) => { const q = p[g.id]; if (q) { used.add(q[1]); if ((q[0] === g.home) === homeWon[i] && g.win !== "TIE") x += q[1]; } else if (!g.win && e.id !== me) hid.push([i, lg[i] + hab[k].noise * normal(R)]); });
         hid.sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])); let r = games.length;
         for (const [i, y] of hid) { while (used.has(r)) r--; if ((y >= 0) === homeWon[i]) x += r; r--; }
-        if (weeksLeft > 0) x += weeksLeft * e.avg + Math.sqrt(weeksLeft) * sdWeek * normal(R);
+        if (weeksLeft > 0) { x += weeksLeft * mine; if (e.id !== me) x += Math.sqrt(weeksLeft) * hab[k].gap * normal(R) - weeksLeft * hab[k].cost; }
       }
       return x;
     });
