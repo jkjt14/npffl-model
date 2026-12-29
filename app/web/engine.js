@@ -1,5 +1,5 @@
 // The NPFFL engine, shared by the cloud service and the phone. Mirrors the Python in /engine (app/test checks they agree).
-export const VERSION = "1.11";      // raise with every release: the phone reloads itself when the server is newer
+export const VERSION = "1.12";      // raise with every release: the phone reloads itself when the server is newer
 // Messages that mean "not posted yet", not "broken"
 export const WAIT = /still last week|no prop lines|isn't set|salaries on MFL yet|MFL projections yet|aren't final|no lineup posted/;
 const NEG = -1e9;

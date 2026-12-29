@@ -27,3 +27,6 @@ test("the odds feed's refusals are explained without echoing anything", () => {
   assert.match(CK.oddsError('{"message":"API key is not valid abc123","error_code":"INVALID_KEY"}'), /doesn't recognize/); assert.match(CK.oddsError('{"error_code":"OUT_OF_USAGE_CREDITS"}'), /reset on the 1st/); assert.equal(CK.oddsError("abc123 whatever"), "");
   for (const c of ["INVALID_KEY", "OUT_OF_USAGE_CREDITS", "MISSING_KEY", "DEACTIVATED_KEY"]) assert.ok(CK.KEY.test(CK.oddsError(c)) && !WAIT.test(CK.oddsError(c))); assert.ok(CK.KEY.test("Odds feed answered 401"));
 });
+test("the Report screen never shows raw code", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../web/app.js", import.meta.url), "utf8"), i = src.indexOf("data-alerts>"); assert.equal(src.slice(src.lastIndexOf("<button", i) - 1, src.lastIndexOf("<button", i)), "`");
+});
