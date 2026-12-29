@@ -42,7 +42,7 @@ In `wrangler.jsonc` set `MFL_YEAR`, `MFL_LEAGUE`, `MFL_BASE` and `SEASON_START` 
 - App down: set the lineup on MFL's own page.
 
 ## Releases and backup
-Every push to `main` runs the app tests, then deploys. A failed test stops the release and the current version keeps running. In season, no releases from Friday to Monday night unless something is broken. Each release is tagged (`v1.10`). Raise `VERSION` in `app/web/engine.js` so phones reload. Report > Download a backup saves the season's projections, lines and grades for the next refit.
+Every push to `main` runs the app tests, then deploys. A failed test stops the release and the current version keeps running. In season, no releases from Friday to Monday night unless something is broken. Each release commit starts with its version (`v1.10: ...`). Raise `VERSION` in `app/web/engine.js` so phones reload. Report > Download a backup saves the season's projections, lines and grades for the next refit.
 
 ## Tests
 `python -m pytest -q` and `cd app && npm test`
