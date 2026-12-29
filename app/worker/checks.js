@@ -71,7 +71,7 @@ export function mainKick(games) { const n = {}; for (const g of games) n[g.kick]
 /** Short fingerprint, to tell when a source really changed. */
 export function print(x) { const s = typeof x === "string" ? x : JSON.stringify(x); let h = 5381; for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) | 0; return `${s.length}.${h >>> 0}`; }
 /** The odds feed says why it refused in a short code. Only known codes are shown, so the key can never leak through. */
-export const KEY = /odds feed|betting-line|credits are left/i;
+export const KEY = /^(the )?(odds feed|betting-line|key works, but)/i;      // from the start only: a failed purchase also mentions the odds feed, and must stay red
 export function oddsError(body) {
   const c = String(body).match(/\b(INVALID_KEY|MISSING_KEY|DEACTIVATED_KEY|OUT_OF_USAGE_CREDITS|EXCEEDED_FREQ_LIMIT)\b/)?.[1];
   return { INVALID_KEY: "the odds feed doesn't recognize the key. Paste it again in Cloudflare", MISSING_KEY: "the odds feed didn't get a key. Paste it again in Cloudflare", DEACTIVATED_KEY: "the odds feed has turned this key off", OUT_OF_USAGE_CREDITS: "the betting-line credits are used up. They reset on the 1st", EXCEEDED_FREQ_LIMIT: "the odds feed asked us to slow down" }[c] || "";

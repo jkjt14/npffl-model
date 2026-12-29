@@ -35,6 +35,9 @@ Other teams' players and picks are discarded on the server until their game kick
 ## New season
 In `wrangler.jsonc` set `MFL_YEAR`, `MFL_LEAGUE`, `MFL_BASE` and `SEASON_START` (the Tuesday before week 1).
 
+## Alerts
+`app/worker/nudge.js` takes one look per game day: about 55 minutes before Thursday and Saturday games (only players who lock that day count) and at 12:35 pm on Sunday. It speaks up only when the best lineup beats the one on MFL by half a point, and reminds once if picks aren't in before the week's first game. It never sends a lineup.
+
 ## When something breaks
 - Red box in the app: a feed failed or looked wrong. The last good data stays in use. Report names the feed and the reason.
 - `/health` (no sign-in, no private data) answers 200 when the app is running on schedule, 503 when it isn't. `.github/workflows/watch.yml` asks it before kickoffs.

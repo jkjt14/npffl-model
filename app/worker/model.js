@@ -6,7 +6,7 @@ import SEED from "./seed.js";
 import { newKeys, send } from "./push.js";
 import * as PO from "./challenge.js";
 import * as CK from "./checks.js";
-import { bracket, usual } from "../web/h2h.js";
+import { bracket, usual } from "../web/h2h.js"; import { better, look, words } from "./nudge.js";
 
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR, POS = { QB: "QB", RB: "RB", WR: "WR", TE: "TE", Def: "DEF", DEF: "DEF" };
 const PROPS = "player_pass_yds,player_pass_tds,player_rush_yds,player_receptions,player_reception_yds,player_anytime_td", COST = 6, KEEP = 30;
@@ -206,7 +206,7 @@ export class Model extends DurableObject {
     if (this.busy) return this.busy; const w = this.week(); if (w > 18) return (this.busy = (this.get("grade:18") || this.age("try18") < 3 * HOUR ? Promise.resolve() : (this.put("try18", 1), this.settle(18))).then(() => PO.tick(this)).finally(() => (this.busy = null)));
     this.busy = (async () => {
       const now = this.now(), next = this.games(w).find((g) => g.kick > now), near = next && next.kick - now < 2.5 * HOUR, every = near ? 10 * MIN : 3 * HOUR, due = next ? propsDue(this.games(w), this.get("props:" + w, {}), now) : [];
-      const retry = this.get("propsTry", 0); if (this.age("tick") >= every - MIN || (due.length && now - retry > 9 * MIN)) { this.put("tick", 1); await this.pull(w, "due"); }
+      const retry = this.get("propsTry", 0); if (this.age("tick") >= every - MIN || (this.look(w) && this.age("tick") > 4 * MIN) || (due.length && now - retry > 9 * MIN)) { this.put("tick", 1); await this.pull(w, "due"); }
     })().finally(() => (this.busy = null)); return this.busy;
   }
   async refresh(props) { const w = this.week(); while (this.busy) await this.busy; this.busy = (w > 18 ? PO.pull(this, props) : this.pull(w, props ? "force" : "")).finally(() => (this.busy = null)); await this.busy; return this.state(); }
@@ -214,12 +214,12 @@ export class Model extends DurableObject {
     await this.feed("Schedule and betting lines", () => this.loadGames()); if (!this.games(w).length) return; await this.kicks(w);
     if (this.age("players") > DAY) await this.feed("Player list", () => this.loadPlayers());
     await Promise.all([this.feed("Salaries", () => this.loadSalaries(w)), this.feed("Injuries", () => this.loadInjuries()), this.feed("Expert rankings", () => this.loadRanks(w)), this.feed("MFL projections", () => this.loadMflProj(w)), this.feed("Your MFL lineup", () => this.loadMine(w))]);
-    if (props) { const due = propsDue(this.games(w), this.get("props:" + w, {}), this.now(), props === "force"); if (due.length) { this.put("propsTry", this.now()); await this.feed("Player props", () => this.loadProps(w, due)); } }
-    const f = this.get("feeds", {})["Player props"]; if (this.age("oddsKey") > 20 * HOUR || (f && !f.ok && CK.KEY.test(f.note))) await this.feed("Player props", () => this.loadProps(w, []));      // a dead key should show up days before it's needed, not an hour before
+    let bought = false; if (props) { const due = propsDue(this.games(w), this.get("props:" + w, {}), this.now(), props === "force"); if (due.length) { bought = true; this.put("propsTry", this.now()); await this.feed("Player props", () => this.loadProps(w, due)); } }
+    const f = this.get("feeds", {})["Player props"]; if (!bought && (this.age("oddsKey") > 20 * HOUR || (f && !f.ok && CK.KEY.test(f.note)))) await this.feed("Player props", () => this.loadProps(w, []));      // a dead key should show up days before it's needed, not an hour before
     await this.feed("This week's games", () => { const G = this.games(w), bad = CK.week(G, this.get("sal:" + w, {}), this.get("players", {}), this.now(), this.get("src:Schedule and betting lines")?.[1]); if (bad) throw new Error(bad); return "every team, price, line and kickoff checks out"; });
     if (w >= 16) await this.feed("Playoff opponent", () => this.loadFoe(w));
     const P = this.build(w); await this.feed("Projections", () => { if (this.bad) throw new Error(this.bad); return `${P.filter((p) => p.proj > 0).length} players, none out of range`; });
-    await this.alerts(w, P); await this.watch(w); await this.settle(w - 1);
+    await this.alerts(w, P); await this.watch(w); await this.nudge(w, P); await this.settle(w - 1);
   }
 
   /* ---------- playoff opponent ---------- */
@@ -256,12 +256,28 @@ export class Model extends DurableObject {
     const bad = Object.entries(this.get("feeds", {})).filter(([k, f]) => !f.ok && !f.wait && k !== "Phone alerts" && now - (f.tried || 0) < HOUR); if (bad.length) await tell("feed:" + bad.map((b) => b[0]).sort()[0], bad.length > 1 ? `${bad.length} data checks failed` : `Data check failed: ${bad[0][0]}`, bad.map((b) => b[1].note).join(". "));
     if (main && main > now && main - now < HOUR && this.get("mine:" + w, []).length !== 9 && (w < 16 || this.foe(w))) await tell("lineup", "No lineup on MFL yet", "The main games kick off within the hour.");
   }
+  /** Today's lineup look, if it's due and hasn't been done. */
+  look(w) { const l = look(this.games(w), this.now(), !!this.get("feeds", {})["Player props"]?.ok); return l && this.get("subs", []).length && this.get("looked") !== l.day ? l : null; }
+  /** One look per game day, right before players lock. Speaks up only when a change is worth making, and never sends a lineup itself. */
+  async nudge(w, P) {
+    const l = this.look(w); if (!l) return; let ok = true; const N = Object.entries(this.get("feeds", {})).filter(([k, f]) => !f.ok && !f.wait && !/^(Phone|Pick|Playoff|Live|Lineup)/.test(k)).map(([k]) => k), at = new Date(this.now()).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" }).replace(/\s/g, " ").toLowerCase();
+    if (l.first && w <= Number(this.env.POOL_LAST)) {
+      await this.feed("Pick'em pool", () => this.loadPool()); const f = this.get("feeds", {})["Pick'em pool"], n = Object.keys(this.get("pool", {})[this.me]?.[w] || {}).length, sent = this.sql.exec("SELECT 1 FROM sent WHERE week=? AND kind='picks' AND ok=1 LIMIT 1", w).toArray().length;
+      if (f?.ok && !sent && n < this.games(w).length && this.get("askedPicks") !== w) { if (await this.push({ title: n ? `Only ${n} of ${this.games(w).length} picks are in` : `Week ${w} picks aren't in yet`, body: "Your suggested picks are ready. Tap to review and send.", url: "/#picks" })) this.put("askedPicks", w); else ok = false; }
+    }
+    if (w < 16 || this.foe(w)) {
+      const mine = this.get("mine:" + w, []), b = mine.length === 9 || l.until !== Infinity ? better(P, mine.length === 9 ? mine : [], this.now(), l.until) : null, odd = b && (b.v > 145 || b.v < 85);
+      if (b?.worth && !odd) ok = !!(await this.push({ title: N.length ? "Lineup change to check" : "Better lineup ready", body: `${words(b)} ${N.length ? `Check Report first: ${N.slice(0, 2).join(", ")}.` : "Tap to review and send."}`, url: "/" })) && ok;
+      await this.feed("Lineup check", () => { if (odd) throw new Error(`the best lineup came out at ${b.v.toFixed(1)}, which can't be right. No alert was sent`); if (!b) return `looked at ${at}, with no full lineup on MFL to compare`; return b.worth ? `at ${at}: ${words(b)}` : `at ${at}: no change worth making`; });
+    }
+    if (ok) this.put("looked", l.day);      // a lost alert is tried again in five minutes
+  }
   async pushKey() { let k = this.get("vapid"); if (!k) { k = await newKeys(); this.put("vapid", k); } return k.pub; }
   async push(msg) { const k = this.get("vapid"), subs = this.get("subs", []); if (!k || !subs.length) return 0; const keep = []; let sent = 0; for (const s of subs) { let c = 0; try { c = await send(s, k, msg, this.env.PUSH_SUBJECT); } catch { } if (c >= 200 && c < 300) sent++; if (c !== 404 && c !== 410) keep.push(s); } if (keep.length !== subs.length) this.put("subs", keep); await this.feed("Phone alerts", () => { if (!sent) throw new Error("the last alert couldn't be delivered. Turn alerts on again if this stays"); return "the last alert was delivered"; }); return sent; }
   async subscribe(s) {
     let h = ""; try { const u = new URL(s.endpoint); if (u.protocol === "https:") h = u.hostname; } catch { }
     if (!/(^|\.)(push\.apple\.com|fcm\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/.test(h) || !s.keys?.p256dh || !s.keys?.auth) throw new Error("This browser's alerts aren't supported.");
-    this.put("subs", [...this.get("subs", []).filter((x) => x.endpoint !== s.endpoint), { endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth } }].slice(-5)); await this.push({ title: "Alerts are on", body: "You'll hear from me when a starter looks out, or when something is wrong close to kickoff.", url: "/" }); return { ok: true };
+    this.put("subs", [...this.get("subs", []).filter((x) => x.endpoint !== s.endpoint), { endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth } }].slice(-5)); await this.push({ title: "Alerts are on", body: "You'll hear from me when a starter looks out, a better lineup is ready before players lock, or something is wrong close to kickoff.", url: "/" }); return { ok: true };
   }
 
   /* ---------- screens ---------- */
