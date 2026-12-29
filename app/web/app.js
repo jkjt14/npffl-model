@@ -1,10 +1,11 @@
 import { VERSION, bestLineups, poolOdds } from "/engine.js";
+import { chance, setup } from "/h2h.js";
 import { ROUNDS, ROUND_NAME, plan } from "/playoffs.js";
 const $ = (s, r = document) => r.querySelector(s), main = $("#main"), esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const day = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "2-digit" }), when = (t) => day.format(new Date(t)).replace(",", "").replace(" AM", "am").replace(" PM", "pm").replace(":00", "");
-const usd = (n) => "$" + Math.round(n).toLocaleString("en-US"), f1 = (x) => (x == null ? "–" : Number(x).toFixed(1)), pct = (x) => (x > 0 && x < 0.01 ? "<1%" : x < 1 && x > 0.99 ? ">99%" : Math.round(x * 100) + "%");
+const pct1 = (x) => (x * 100).toFixed(1) + "%", usd = (n) => "$" + Math.round(n).toLocaleString("en-US"), f1 = (x) => (x == null ? "–" : Number(x).toFixed(1)), pct = (x) => (x > 0 && x < 0.01 ? "<1%" : x < 1 && x > 0.99 ? ">99%" : Math.round(x * 100) + "%");
 const ORDER = { QB: 0, RB: 1, WR: 2, TE: 3, DEF: 4 };
-let tab = "lineup", S = null, PK = null, LV = null, RP = null, CH = null, chm = { start: [], hold: [] }, cplan = null, LU = [], ix = 0, open = null, filter = "QB", find = "", mem = {}, picks = null, odds = null, timer;
+let tab = "lineup", S = null, PK = null, LV = null, RP = null, CH = null, chm = { start: [], hold: [] }, cplan = null, LU = [], better = null, ix = 0, open = null, filter = "QB", find = "", mem = {}, picks = null, odds = null, timer;
 
 async function api(path, body) {
   let r; try { r = await fetch("/api/" + path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}); } catch { throw new Error("No connection. Try again in a moment."); }
@@ -22,9 +23,21 @@ const started = (p) => p.kick <= S.now;
 function solveAll() {
   const fixed = S.mine.filter((i) => by(i) && started(by(i))), usable = (p) => fixed.includes(p.id) || (!started(p) && !p.out && !(mem.noThu && when(p.kick).startsWith("Thu") && !mem.keep.includes(p.id)));
   const pool = S.players.filter(usable).map((p) => (fixed.includes(p.id) && !(p.proj > 0) ? { ...p, proj: 0.01 } : p)), ok = new Set(pool.map((p) => p.id)), lock = [...new Set([...fixed, ...mem.keep.filter((i) => ok.has(i))])];
-  LU = bestLineups(pool, { k: 12, lock, ban: mem.drop.filter((i) => !lock.includes(i)), within: 2 }); ix = Math.min(ix, Math.max(0, LU.length - 1));
+  const c = S.foe && setup(S.players, S.foe, S.now); LU = bestLineups(pool, { k: c ? 60 : 12, lock, ban: mem.drop.filter((i) => !lock.includes(i)), within: c ? 2.5 : 2 }); better = null;
+  if (c && LU.length) {      // playoffs: near-equal lineups differ in how often they beat this opponent
+    for (const l of LU) l.h = chance(l.ids, c); const top = LU[0], best = LU.reduce((a, l) => (l.h.win > a.h.win ? l : a)); LU = LU.slice(0, 12); if (best.h.win - top.h.win >= 0.005) { if (!LU.includes(best)) LU[LU.length - 1] = best; better = { at: LU.indexOf(best), top, best, foe: c }; }
+  } ix = Math.min(ix, Math.max(0, LU.length - 1));
 }
 const sorted = (ids) => ids.map(by).filter(Boolean).sort((a, b) => ORDER[a.pos] - ORDER[b.pos] || b.proj - a.proj), sameSet = (a, b) => a.length === b.length && a.every((i) => b.includes(i));
+function whySwitch({ top, best, foe }) {
+  const more = best.h.shared > top.h.shared + 3, less = best.h.shared < top.h.shared - 3, up = top.h.margin > 0, wide = best.h.sd - top.h.sd;
+  if (up && more) return "You're favored, and it shares more with what they're likely to start, which protects the lead."; if (!up && less) return "You're the underdog, and it's less like what they'll probably start, which gives you more ways to pass them.";
+  if (up && wide < 0) return "You're favored, and it's the steadier lineup."; if (!up && wide > 0) return "You're the underdog, and it has more upside."; return "It has the better mix of steady and shared players for this matchup.";
+}
+function versus(L) {
+  if (!L.h) return ""; const f = S.foe, T = S.foe.players.length, b = better, names = (a, x) => sorted(a.filter((i) => !x.includes(i))).map((p) => last(p)).join(" and ");
+  return `<p style="margin-top:12px"><b>${pct1(L.h.win)}</b> to beat ${esc(f.name)}, who should score about ${Math.round(L.h.mean - L.h.margin)}${T ? ` with ${T} of 9 started` : ", going by their season"}.</p>${b && ix !== b.at ? `<div class="note"><b>Better odds: ${esc(names(b.best.ids, b.top.ids))} for ${esc(names(b.top.ids, b.best.ids))}.</b> ${pct1(b.best.h.win)} instead of ${pct1(b.top.h.win)}, for ${(b.top.v - b.best.v).toFixed(1)} fewer projected points. ${whySwitch(b)}<br><button type="button" class="quiet" data-better style="margin-top:10px">See that lineup</button></div>` : b ? "" : ix === 0 ? '<p class="small dim" style="margin-top:4px">No close alternative gives you meaningfully better odds.</p>' : ""}`;
+}
 function player(p, pips) {
   const isOpen = open === p.id, k = mem.keep.includes(p.id), d = mem.drop.includes(p.id), tag = p.out ? `<span class="tag red">${{ O: "Out", D: "Doubtful", IR: "IR", SUS: "Suspended" }[p.inj]}</span>` : p.noLine ? '<span class="tag red">No line</span>' : p.inj === "Q" ? '<span class="tag">Questionable</span>' : "";
   const mark = pips == null ? "" : `<div class="pips" role="img" aria-label="In ${pips} of ${LU.length} lineups">${LU.map((_, i) => `<i class="${i < pips ? "on" : ""}"></i>`).join("")}</div>`;
@@ -44,9 +57,9 @@ function vLineup() {
   else if (S.propsCost && !S.propsReady) h += `<div class="note">Betting lines for players aren't in yet. They're bought about an hour before kickoff, when they're most accurate.</div>`;
   if (!L) return h + `<section><h2>No legal lineup</h2><p style="margin-top:8px">${mem.keep.length || mem.drop.length ? "Your kept and dropped players leave no team that fits under $60,000." : "There aren't enough projected players yet. Tap Refresh, or check the feeds under Report."}</p><button type="button" class="quiet" data-clear style="margin-top:12px">Clear my changes</button></section>` + pool();
   const P = sorted(L.ids), sal = P.reduce((a, p) => a + p.sal, 0), cnt = (id) => LU.filter((l) => l.ids.includes(id)).length, onMfl = sameSet(L.ids, S.mine), gap = LU[0].v - LU.at(-1).v, ins = P.filter((p) => !LU[0].ids.includes(p.id)), outs = sorted(LU[0].ids).filter((p) => !L.ids.includes(p.id));
-  h += `<section><div class="total"><b>${f1(L.v)}</b><span>projected<br><span class="dim">${usd(sal)} spent, ${usd(60000 - sal)} left</span></span></div>
+  h += `<section><div class="total"><b>${f1(L.v)}</b><span>projected<br><span class="dim">${usd(sal)} spent, ${usd(60000 - sal)} left</span></span></div>${versus(L)}
   <div class="step"><button type="button" data-ix="-1" aria-label="Previous lineup" ${ix ? "" : "disabled"}>‹</button><div><b>Lineup ${ix + 1} of ${LU.length}</b><br><span class="small dim">${ix ? `${esc(ins.map((p) => last(p)).join(", "))} for ${esc(outs.map((p) => last(p)).join(", "))}` : "Highest projection"}</span></div><button type="button" data-ix="1" aria-label="Next lineup" ${ix < LU.length - 1 ? "" : "disabled"}>›</button></div>
-  ${LU.length > 1 ? `<p class="small dim" style="margin-top:8px">All ${LU.length} are within ${gap.toFixed(1)} points, so it's a coin flip between them. The bars under each name show how many he's in.</p>` : ""}
+  ${LU.length > 1 ? `<p class="small dim" style="margin-top:8px">All ${LU.length} are within ${gap.toFixed(1)} points, ${better ? "so go by the odds" : "so it's a coin flip between them"}. The bars under each name show how many he's in.</p>` : ""}
   <div class="sheet">${P.map((p) => player(p, cnt(p.id))).join("")}</div>
   <button type="button" class="go wide" data-send style="margin-top:16px" ${onMfl ? "disabled" : ""}>${onMfl ? "MFL has this lineup" : "Send this lineup to MFL"}</button>
   <p class="small dim" style="margin-top:8px">${S.mine.length === 9 ? (onMfl ? "" : "MFL has a different lineup in now.") : S.mine.length ? `MFL shows ${S.mine.length} starters now.` : "MFL has no lineup from you this week."}</p>
@@ -135,6 +148,7 @@ document.addEventListener("click", async (ev) => {
   const flip = (a, o, id) => { mem[o] = mem[o].filter((x) => x !== id); mem[a] = mem[a].includes(id) ? mem[a].filter((x) => x !== id) : [...mem[a], id]; ix = 0; save(); draw(); };
   if (d.keep) return flip("keep", "drop", d.keep); if (d.drop) return flip("drop", "keep", d.drop);
   if ("clear" in d) { mem.keep = []; mem.drop = []; ix = 0; save(); return draw(); }
+  if ("better" in d) { ix = better?.at ?? 0; draw(); return scrollTo(0, 0); }
   if (d.ix) { ix += Number(d.ix); return draw(); } if (d.pos) { filter = d.pos; find = ""; return draw(); }
   if ("send" in d) return sendLineup(LU[ix].ids, b);
   if ("swap" in d) return sendLineup([...S.mine.filter((i) => !S.swaps.some((s) => s.out === i)), ...S.swaps.map((s) => s.in)], b);

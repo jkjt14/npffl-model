@@ -6,6 +6,7 @@ import SEED from "./seed.js";
 import { newKeys, send } from "./push.js";
 import * as PO from "./challenge.js";
 import * as CK from "./checks.js";
+import { bracket, usual } from "../web/h2h.js";
 
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR, POS = { QB: "QB", RB: "RB", WR: "WR", TE: "TE", Def: "DEF", DEF: "DEF" };
 const PROPS = "player_pass_yds,player_pass_tds,player_rush_yds,player_receptions,player_reception_yds,player_anytime_td", COST = 6, KEEP = 30;
@@ -13,6 +14,7 @@ const list = (x) => (x == null ? [] : Array.isArray(x) ? x : [x]), num = (x) => 
 const ET = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short" });
 const et = (t) => { const o = Object.fromEntries(ET.formatToParts(new Date(t)).map((p) => [p.type, p.value])); return { date: `${o.year}-${o.month}-${o.day}`, hour: Number(o.hour), day: o.weekday, min: Number(o.hour) * 60 + Number(o.minute) }; };
 function etToUtc(date, time) { const g = Date.parse(`${date}T${time}:00Z`); for (const h of [5, 4]) { const t = g + h * HOUR, e = et(t); if (e.date === date && e.min === Number(time.slice(0, 2)) * 60 + Number(time.slice(3))) return t; } return g + 5 * HOUR; }
+const w16 = (m) => (m.week() < 16 ? "" : m.now() - m.age("live:" + m.week()) || 0);
 const ROW = (p) => ({ n: p.name, pos: p.pos, t: p.team, sal: p.sal, proj: p.out ? 0 : p.proj, fp: p.fp, mfl: p.mfl, basis: p.basis, props: p.props, second: p.second, out: p.out, rank: p.rank, imp: p.imp, oimp: p.oimp, inj: p.inj });
 const status = (s) => { s = String(s || "").trim().toUpperCase(); if (!s) return ""; if (s[0] === "Q") return "Q"; if (s.startsWith("PROB")) return ""; if (s[0] === "D") return "D"; if (s.startsWith("IR")) return "IR"; if (s.startsWith("SUS")) return "SUS"; return "O"; };
 const ml = (v) => { v = Number(v); return v ? (v < 0 ? -v / (-v + 100) : 100 / (v + 100)) : null; };
@@ -193,7 +195,22 @@ export class Model extends DurableObject {
     await Promise.all([this.feed("Salaries", () => this.loadSalaries(w)), this.feed("Injuries", () => this.loadInjuries()), this.feed("Expert rankings", () => this.loadRanks(w)), this.feed("MFL projections", () => this.loadMflProj(w)), this.feed("Your MFL lineup", () => this.loadMine(w))]);
     if (props) { const due = propsDue(this.games(w), this.get("props:" + w, {}), this.now(), props === "force"); if (due.length) { this.put("propsTry", this.now()); await this.feed("Player props", () => this.loadProps(w, due)); } }
     await this.feed("This week's games", () => { const G = this.games(w), bad = CK.week(G, this.get("sal:" + w, {}), this.get("players", {}), this.now(), this.get("src:Schedule and betting lines")?.[1]); if (bad) throw new Error(bad); return "every team, price, line and kickoff checks out"; });
+    if (w >= 16) await this.feed("Playoff opponent", () => this.loadFoe(w));
     const P = this.build(w); await this.alerts(w, P); await this.settle(w - 1);
+  }
+
+  /* ---------- playoff opponent ---------- */
+  /** Final scores of past weeks, fetched once each: they set the bracket and how much an opponent usually scores. */
+  async loadFoe(w) {
+    const S = this.get("scores", {}); let n = 0;
+    for (let k = 1; k < w; k++) { if (S[k] || this.now() < (this.games(k).at(-1)?.kick ?? Infinity) + 4 * HOUR) continue; const wr = (await this.mfl("weeklyResults", { W: k })).weeklyResults || {}, o = {}; for (const f of [...list(wr.matchup).flatMap((m) => list(m.franchise)), ...list(wr.franchise)]) if (num(f.score) > 0) o[pad(f.id)] = num(f.score); if (Object.keys(o).length < 4) throw new Error(`week ${k} scores aren't final yet`); if (k < w - 1 || this.now() > this.games(k).at(-1).kick + 30 * HOUR) S[k] = o; else this.put("scoresNew", { [k]: o }); this.put("scores", S); n++; }
+    await this.live(); const f = this.foe(w); if (!f) throw new Error("no week " + w + " opponent found yet"); return `${f.name}, usually about ${Math.round(f.avg)} points${f.from === "bracket" ? " (from the seeds, since MFL hasn't posted the matchup)" : ""}`;
+  }
+  /** This week's opponent: MFL's matchup, else the seeds. Only his players who have kicked off are ever included. */
+  foe(w) {
+    if (w < 16 || w > 18) return null; const S = { ...this.get("scoresNew", {}), ...this.get("scores", {}) }, L = this.get("live:" + w, { T: {}, pairs: [] }), m = L.pairs.find((p) => p.includes(this.me)), b = m ? null : bracket(S, w).find((p) => p.includes(this.me)), id = (m || b)?.find((x) => x !== this.me); if (!id) return null;
+    const t = L.T[id], avg = usual(S, id, w); if (avg == null) return null; const mine = Object.fromEntries((L.T[this.me]?.players || []).filter((p) => p.started).map((p) => [p.id, [p.pts, p.left]])), players = (t?.players || []).filter((p) => p.started).map((p) => ({ id: p.id, name: p.name, pos: p.pos, team: p.team, pts: p.pts, left: p.left, proj: p.proj }));
+    return { id, name: this.get("names", {})[id] || id, avg, from: m ? "mfl" : "bracket", hid: players.length ? t.toPlay : 9, players, mine };
   }
 
   /* ---------- alerts ---------- */
@@ -225,9 +242,9 @@ export class Model extends DurableObject {
   saveChallenge(b) { return PO.save(this, b); }
   backup() { const kv = {}; for (const r of this.sql.exec("SELECT k,v FROM kv WHERE k LIKE 'props:%' OR k LIKE 'rank:%' OR k LIKE 'mflp:%' OR k LIKE 'grade:%' OR k = 'games' OR k = 'po:saved'").toArray()) kv[r.k] = JSON.parse(r.v); return { season: this.env.MFL_YEAR, at: this.now(), projections: this.sql.exec("SELECT week,id,d,at FROM proj").toArray().map((r) => ({ week: r.week, id: r.id, at: r.at, ...JSON.parse(r.d) })), sent: this.sql.exec("SELECT * FROM sent").toArray(), runs: this.sql.exec("SELECT * FROM run ORDER BY at").toArray().map((r) => ({ week: r.week, at: r.at, ...JSON.parse(r.src) })), history: this.sql.exec("SELECT * FROM hist ORDER BY at").toArray().map((r) => [r.week, r.id, r.at, JSON.parse(r.d)]), frozen: this.sql.exec("SELECT * FROM frozen ORDER BY at").toArray().map((r) => ({ week: r.week, at: r.at, kind: r.kind, ...JSON.parse(r.d) })), feeds: this.get("feeds", {}), salaries: Object.fromEntries(this.sql.exec("SELECT k,v FROM kv WHERE k LIKE 'sal:%'").toArray().map((r) => [r.k.slice(4), JSON.parse(r.v)])), ...kv }; }
   state(seen) {
-    const stamp = [VERSION, this.week(), ...["now:", "mine:", "sal:"].map((k) => this.age(k + this.week())).map((a) => (a === Infinity ? 0 : this.now() - a)), this.get("subs", []).length].join("-"); if (seen && seen === stamp) return { version: VERSION, same: true, now: this.now() };
+    const stamp = [VERSION, this.week(), ...["now:", "mine:", "sal:"].map((k) => this.age(k + this.week())).map((a) => (a === Infinity ? 0 : this.now() - a)), this.get("subs", []).length, w16(this)].join("-"); if (seen && seen === stamp) return { version: VERSION, same: true, now: this.now() };
     const w = this.week(), P = this.get("now:" + w, []), mine = this.get("mine:" + w, []), now = this.now(), G = this.games(w), have = this.get("props:" + w, {}), can = propsDue(G, have, now, true);
-    return { version: VERSION, stamp, week: w, now, projAt: P.length ? now - this.age("now:" + w) : null, players: P.map(({ stats, note, ...p }) => ({ ...p, note, stats })), mine, swaps: mine.length ? this.swaps(P, mine) : [], games: G, feeds: this.get("feeds", {}), credits: this.get("credits"), propsReady: Object.keys(have).length, propsCost: can.length * COST,
+    return { version: VERSION, stamp, week: w, now, projAt: P.length ? now - this.age("now:" + w) : null, players: P.map(({ stats, note, ...p }) => ({ ...p, note, stats })), mine, swaps: mine.length ? this.swaps(P, mine) : [], foe: this.foe(w), games: G, feeds: this.get("feeds", {}), credits: this.get("credits"), propsReady: Object.keys(have).length, propsCost: can.length * COST,
       missing: ["MFL_APIKEY", "ODDS_KEY"].filter((k) => !this.env[k]), lastSent: this.sql.exec("SELECT at,d,ok,reply FROM sent WHERE week=? AND kind='lineup' ORDER BY at DESC LIMIT 1", w).toArray().filter((r) => now - r.at < 6 * HOUR && !JSON.parse(r.d).every((i) => mine.includes(i)))[0] || null, alerts: this.get("subs", []).length, mflPage: `${this.env.MFL_BASE}/${this.env.MFL_YEAR}/options?L=${this.env.MFL_LEAGUE}&O=02` };
   }
   async submitLineup(ids) {

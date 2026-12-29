@@ -16,6 +16,9 @@ Before rankings are out, MFL's projections stand in. A player ranked for 8+ poin
 Checks every 5 minutes. Feeds refresh every 3 hours, every 10 minutes within 2.5 hours of a kickoff.
 Prop lines are bought once per game (6 credits), about an hour before each game day's first kickoff; it keeps 30 credits in reserve and, when short, buys the highest-scoring games first. MFL's kickoff times decide locks.
 
+## Playoff weeks (16-18)
+`app/web/h2h.js` rates near-equal lineups by the chance of outscoring this week's opponent: measured links between players' scores, how often owners start each player, and the opponent's season scores. The opponent comes from MFL's matchup, else the seeds. Only opponent players who have kicked off are used. A switch is suggested only when it adds half a point of win chance, which is rare.
+
 ## Data checks and records
 `app/worker/checks.js` tests every feed. A failed check keeps the last good data and turns the feed red, with the reason.
 Tables: `proj` (last projection before kickoff), `hist` (every projection that changed), `run` (when each input was checked and last changed), `frozen` (the whole pool before the main kickoff, and whenever a lineup or picks are sent). Grading's lineup scores use the frozen pool. All of it is in the backup file.
