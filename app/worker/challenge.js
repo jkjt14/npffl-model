@@ -16,19 +16,21 @@ export function round(games, now) {
 export const pointsAllowed = (x) => (x <= 0 ? 7 : x <= 6 ? 5 : x <= 13 ? 3 : x <= 21 ? 1 : x <= 27 ? 0 : x <= 34 ? -1 : x <= 45 ? -3 : -5);
 
 /** Contest points for every player and defense, every week, from the public stats file (8 MB, so only the needed columns are read). */
-export function readStats(text, games) {
-  const eol = text.indexOf("\n"), H = text.slice(0, eol).trim().split(","), at = Object.fromEntries(H.map((h, i) => [h, i])), need = ["passing_yards", "passing_tds", "passing_interceptions", "sack_fumbles_lost", "passing_2pt_conversions", "rushing_yards", "rushing_tds", "rushing_fumbles_lost", "rushing_2pt_conversions", "receptions", "receiving_yards", "receiving_tds", "receiving_fumbles_lost", "receiving_2pt_conversions", "special_teams_tds", "def_sacks", "def_interceptions", "fumble_recovery_opp", "def_tds", "def_safeties", "def_punt_blocks", "def_pat_blocks", "def_fg_blocks"];
-  if (need.slice(0, 20).some((n) => at[n] == null)) throw new Error("the stats file changed its columns"); const most = Math.max(...need.map((n) => at[n] ?? 0)) + 1, P = {}, D = {}, pa = {};
+// `twoWay` lists players MFL calls offensive but the stats file doesn't (Travis Hunter, a cornerback there): {"name|team": position}.
+export function readStats(text, games, twoWay = {}) {
+  const eol = text.indexOf("\n"), H = text.slice(0, eol).trim().split(","), at = Object.fromEntries(H.map((h, i) => [h, i])), need = ["passing_yards", "passing_tds", "passing_interceptions", "sack_fumbles_lost", "passing_2pt_conversions", "rushing_yards", "rushing_tds", "rushing_fumbles_lost", "rushing_2pt_conversions", "receptions", "receiving_yards", "receiving_tds", "receiving_fumbles_lost", "receiving_2pt_conversions", "special_teams_tds", "def_sacks", "def_interceptions", "fumble_recovery_opp", "fumble_recovery_tds", "def_tds", "def_safeties", "def_punt_blocks", "def_pat_blocks", "def_fg_blocks"];
+  if (need.slice(0, 21).some((n) => at[n] == null)) throw new Error("the stats file changed its columns"); const most = Math.max(...need.map((n) => at[n] ?? 0)) + 1, P = {}, D = {}, pa = {};
   for (const g of games) if (done(g)) { pa[`${g.week}|${g.home}`] = g.as; pa[`${g.week}|${g.away}`] = g.hs; }
   for (let i = eol + 1; i < text.length;) {
     let e = text.indexOf("\n", i); if (e < 0) e = text.length; let s = text.slice(i, e); if (s.includes('"')) s = s.replace(/"[^"]*"/g, (q) => q.replaceAll(",", " ").slice(1, -1)); const r = s.split(",", most); i = e + 1; if (r.length < most) continue;
-    const n = (k) => Number(r[at[k]]) || 0, wk = n0(r[at.week]), t = team(r[at.team]), pos = r[at.position] === "FB" ? "RB" : r[at.position];
+    const n = (k) => Number(r[at[k]]) || 0, wk = n0(r[at.week]), t = team(r[at.team]), raw = r[at.position] === "FB" ? "RB" : r[at.position], pos = TYPICAL[raw] ? raw : twoWay[`${nameKey(r[at.player_display_name])}|${t}`];
     if (TYPICAL[pos]) {
       const py = n("passing_yards"), ry = n("rushing_yards"), cy = n("receiving_yards");
-      const pts = py / 40 + 6 * n("passing_tds") - 2 * n("passing_interceptions") + 0.1 * ry + 0.05 * cy + n("receptions") + 6 * (n("rushing_tds") + n("receiving_tds") + n("special_teams_tds")) - 2 * (n("rushing_fumbles_lost") + n("receiving_fumbles_lost") + n("sack_fumbles_lost")) + 2 * (n("passing_2pt_conversions") + n("rushing_2pt_conversions") + n("receiving_2pt_conversions")) + 2 * ((py >= 400) + (ry >= 200) + (cy >= 200));
+      // The contest gives kick and punt return touchdowns to the defense, not the player.
+      const pts = py / 40 + 6 * n("passing_tds") - 2 * n("passing_interceptions") + 0.1 * ry + 0.05 * cy + n("receptions") + 6 * (n("rushing_tds") + n("receiving_tds")) - 2 * (n("rushing_fumbles_lost") + n("receiving_fumbles_lost") + n("sack_fumbles_lost")) + 2 * (n("passing_2pt_conversions") + n("rushing_2pt_conversions") + n("receiving_2pt_conversions")) + 2 * ((py >= 400) + (ry >= 200) + (cy >= 200));
       const k = `${nameKey(r[at.player_display_name])}|${pos}`; ((P[k] ||= {})[t] ||= []).push([wk, Math.round(pts * 100) / 100]);
     }
-    const d = (D[`${wk}|${t}`] ||= [0]); d[0] += n("def_sacks") + 2 * n("def_interceptions") + 2 * n("fumble_recovery_opp") + 6 * (n("def_tds") + n("special_teams_tds")) + 2 * n("def_safeties") + 2 * (n("def_punt_blocks") + n("def_pat_blocks") + n("def_fg_blocks"));
+    const d = (D[`${wk}|${t}`] ||= [0]); d[0] += n("def_sacks") + 2 * n("def_interceptions") + 2 * n("fumble_recovery_opp") + 6 * (n("def_tds") + n("special_teams_tds") + Math.min(n("fumble_recovery_tds"), n("fumble_recovery_opp"))) + 2 * n("def_safeties") + 2 * (n("def_punt_blocks") + n("def_pat_blocks") + n("def_fg_blocks"));
   }
   const def = {}; for (const [k, v] of Object.entries(D)) if (pa[k] != null) { const [wk, t] = k.split("|"); (def[t] ||= []).push([Number(wk), v[0] + pointsAllowed(pa[k])]); }
   return { P, def };
@@ -36,11 +38,12 @@ export function readStats(text, games) {
 const n0 = (x) => Number(x) || 0;
 
 async function loadForm(m) {
-  const y = m.env.MFL_YEAR, f = await m.raw(`/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_${y}.csv`, "Player stats", "tag:stats:" + y, m.env.FILE_BASE); if (!f) return m.get("feeds", {})["Recent games"]?.note;
-  const { P, def } = readStats(f.text, m.get("games", [])), form = {}, pts = {}; let last = 0;
+  const y = m.env.MFL_YEAR, f = await m.raw(`/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_${y}.csv`, "Player stats", "tag:stats2:" + y, m.env.FILE_BASE); if (!f) return m.get("feeds", {})["Recent games"]?.note;
+  const twoWay = Object.fromEntries(Object.values(m.get("players", {})).filter((d) => TYPICAL[d[1]]).map((d) => [`${nameKey(d[0])}|${d[2]}`, d[1]]));
+  const { P, def } = readStats(f.text, m.get("games", []), twoWay), form = {}, pts = {}; let last = 0;
   for (const [k, by] of Object.entries(P)) { const pos = k.split("|")[1], g = Object.values(by).flat().sort((a, b) => a[0] - b[0]), l = g.slice(-8), t = Object.entries(by).sort((a, b) => b[1].at(-1)[0] - a[1].at(-1)[0])[0][0]; last = Math.max(last, g.at(-1)[0]); form[k] = [Math.round((l.reduce((a, x) => a + x[1], 0) + 3 * TYPICAL[pos]) / (l.length + 3) * 100) / 100, t, g.at(-1)[0], g.length, Math.round(g.filter((x) => x[0] > g.at(-1)[0] - 8).reduce((a, x) => a + x[1], 0))]; for (const [w, x] of g) if (w > 18) (pts[w] ||= {})[k] = x; }
   for (const [t, g] of Object.entries(def)) for (const [w, x] of g) if (w > 18) (pts[w] ||= {})[`${t}|DEF`] = x;
-  if (Object.keys(form).length < 300) throw new Error("the stats file came back short"); m.put("po:form", form); m.put("po:pts", pts); f.done(); return `through week ${last}`;
+  if (Object.keys(form).length < 300) throw new Error("the stats file came back short"); m.put("po:form", form); m.put("po:pts", pts); m.mark("Recent games", form); f.done(); return `through week ${last}`;
 }
 
 export async function tick(m) {
@@ -82,8 +85,9 @@ function build(m) {
   const qb = {}; for (const p of out) if (p.pos === "QB" && !p.out) { const v = (p.props != null ? 1e4 : 0) + p.load; if (!qb[p.team] || v > qb[p.team][0]) qb[p.team] = [v, p.id]; }
   for (let i = out.length - 1; i >= 0; i--) { const p = out[i]; if (p.pos === "QB" && qb[p.team]?.[1] !== p.id) { if (p.out) continue; out.splice(i, 1); } } for (const p of out) delete p.load;
   out.sort((a, b) => b.proj - a.proj || b.base - a.base);
-  const d = { round: r.name, i: r.i, week: r.week || null, lock: r.week ? Math.min(...m.games(r.week).map((g) => g.kick)) : null, games: cur, teams: field.map((t) => ({ team: t, seed: seed[t], rate: rd2(rate[t]), P: (P[t] || [0, 0, 0, 0]).map(rd2), bye: bye.includes(t) })).sort((a, b) => b.P[3] - a.P[3]), players: out }; m.put("po:now", d); return d;
+  const d = { round: r.name, i: r.i, week: r.week || null, lock: r.week ? Math.min(...m.games(r.week).map((g) => g.kick)) : null, games: cur, teams: field.map((t) => ({ team: t, seed: seed[t], rate: rd2(rate[t]), P: (P[t] || [0, 0, 0, 0]).map(rd2), bye: bye.includes(t) })).sort((a, b) => b.P[3] - a.P[3]), players: out }; m.put("po:now", d); if (d.week) m.keep(d.week, out, now, row, d.lock); return d;
 }
+const row = (p) => ({ n: p.name, pos: p.pos, t: p.team, kick: p.kick, proj: p.proj, base: p.base, form: p.form, props: p.props, imp: p.imp, inj: p.inj, out: p.out, noLine: p.noLine });      // what gets kept with the time of its inputs
 const rd2 = (v) => Math.round((v || 0) * 1000) / 1000;
 
 export async function view(m) {
@@ -99,7 +103,7 @@ export function save(m, { round: name, ids = [] }) {
   const d = m.get("po:now"), saved = m.get("po:saved", {}); ids = ids.map(String); if (!ROUNDS.includes(name)) throw new Error("Unknown round."); if (!d || d.round !== name) throw new Error("That round isn't open.");
   const earlier = new Set(ROUNDS.slice(0, d.i).flatMap((r) => (saved[r]?.players || []).map((p) => p.id))), T = ids.map((i) => d.players.find((p) => p.id === i)); if (T.some((p) => !p) || new Set(ids).size !== ids.length) throw new Error("One of those players isn't available this round.");
   const n = { QB: 0, RB: 0, WR: 0, TE: 0, DEF: 0 }; for (const p of T) { n[p.pos]++; if (earlier.has(p.id)) throw new Error(`You already used ${p.name}.`); } if (Object.keys(n).some((k) => n[k] > LIMIT[k]) || Math.max(0, n.RB - 2) + Math.max(0, n.WR - 3) + Math.max(0, n.TE - 1) > 1) throw new Error("That isn't a legal set of positions.");
-  if (T.length) saved[name] = { at: m.now(), players: T.map((p) => ({ id: p.id, name: p.name, pos: p.pos, team: p.team, proj: p.proj, key: p.key })) }; else delete saved[name]; m.put("po:saved", saved); return view(m);
+  if (T.length) saved[name] = { at: m.now(), players: T.map((p) => ({ id: p.id, name: p.name, pos: p.pos, team: p.team, proj: p.proj, key: p.key })) }; else delete saved[name]; m.put("po:saved", saved); if (T.length && d.week) m.freeze(d.week, "challenge", ids, d.players, m.now(), row); return view(m);
 }
 async function alerts(m) {
   const d = m.get("po:now"), s = m.get("po:saved", {})[d?.round]; if (!s || !d.lock || !m.get("subs", []).length) return; const left = d.lock - m.now(); if (left <= 0 || left > DAY) return;

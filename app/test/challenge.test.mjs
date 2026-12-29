@@ -14,3 +14,12 @@ test("rounds advance and points allowed follow the contest rules", () => {
   const G = [{ type: "WC", kick: 100, hs: null, as: null, week: 19, home: "A", away: "B" }]; assert.equal(round([], 0), null); assert.equal(round(G, 0).name, "WC"); G[0].hs = 3; G[0].as = 0; assert.equal(round(G, 1e9).name, "DIV"); assert.equal(round(G, 1e9).games.length, 0);
   assert.deepEqual([0, 6, 13, 21, 27, 34, 45, 46].map(pointsAllowed), [7, 5, 3, 1, 0, -1, -3, -5]);
 });
+test("stats are scored by the contest's rules", () => {
+  const C = "player_display_name,position,team,week,passing_yards,passing_tds,passing_interceptions,sack_fumbles_lost,passing_2pt_conversions,rushing_yards,rushing_tds,rushing_fumbles_lost,rushing_2pt_conversions,receptions,receiving_yards,receiving_tds,receiving_fumbles_lost,receiving_2pt_conversions,special_teams_tds,def_sacks,def_interceptions,fumble_recovery_opp,fumble_recovery_tds,def_tds,def_safeties".split(","), row = (o) => C.map((c) => o[c] ?? 0).join(",");
+  const csv = [C.join(","), row({ player_display_name: "Rashid Shaheed", position: "WR", team: "SEA", week: 1, receptions: 2, receiving_yards: 20, special_teams_tds: 1 }), row({ player_display_name: "T.J. Watt", position: "OLB", team: "PIT", week: 1, def_sacks: 1, fumble_recovery_opp: 1, fumble_recovery_tds: 1 }), row({ player_display_name: "James Mitchell", position: "TE", team: "DAL", week: 1, fumble_recovery_tds: 1 }),
+    row({ player_display_name: "Travis Hunter", position: "CB", team: "JAX", week: 1, receptions: 4, receiving_yards: 60, receiving_tds: 1 }), row({ player_display_name: "Josh Allen", position: "LB", team: "JAX", week: 1, def_sacks: 1 })].join("\n");
+  const g = [["SEA", "PIT"], ["DAL", "JAC"]].map(([home, away]) => ({ week: 1, home, away, hs: 24, as: 24 })), { P, def } = readStats(csv, g, { "travis hunter|JAC": "WR", "josh allen|BUF": "QB" });
+  assert.equal(P["rashid shaheed|WR"].SEA[0][1], 3); assert.equal(def.SEA[0][1], 6);      // return touchdown: his 3 points, the defense's 6
+  assert.equal(def.PIT[0][1], 9); assert.equal(def.DAL[0][1], 0);      // sack + turnover + touchdown; an offense recovering its own fumble isn't a defensive score
+  assert.equal(P["travis hunter|WR"].JAC[0][1], 13); assert.equal(P["josh allen|QB"], undefined);
+});

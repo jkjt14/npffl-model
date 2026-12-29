@@ -21,7 +21,7 @@ Prop lines are bought once per game (6 credits), about an hour before each game 
 Tables: `proj` (last projection before kickoff), `hist` (every projection that changed), `run` (when each input was checked and last changed), `frozen` (the whole pool before the main kickoff, and whenever a lineup or picks are sent). Grading's lineup scores use the frozen pool. All of it is in the backup file.
 
 ## Playoff Challenge
-Opens when the Wild Card games are posted. Projections blend player lines, the last eight games and team totals in the contest's scoring. Every spot locks at a round's first kickoff, so the whole round's lines are bought about an hour before it. Lineups are saved here only to track used players; the entry itself goes in on the contest site.
+Opens when the Wild Card games are posted. Return touchdowns count for the defense, not the player, as the contest rules say. Projections blend player lines, the last eight games and team totals in the contest's scoring. Every spot locks at a round's first kickoff, so the whole round's lines are bought about an hour before it. Lineups are saved here only to track used players; the entry itself goes in on the contest site.
 
 ## Secrets (Cloudflare > npffl-model > Settings > Variables and Secrets)
 `APP_PASSCODE`, `MFL_APIKEY`, `ODDS_KEY`. Never in this repo.
