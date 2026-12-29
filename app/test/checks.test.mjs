@@ -1,4 +1,5 @@
 import test from "node:test"; import assert from "node:assert/strict"; import * as CK from "../worker/checks.js";
+import { WAIT } from "../web/engine.js";
 const H = 36e5, now = Date.parse("2027-01-03T16:00:00Z"), roster = () => Object.fromEntries(CK.CODES.flatMap((t, i) => ["QB", "RB", "WR", "WR", "TE", "DEF"].map((p, j) => [`${i}-${j}`, [`P${i}${j}`, p, t]])));
 const G = [["BUF", "NEP", 1], ["DET", "CHI", 1], ["DAL", "NYG", 4]].map(([home, away, h]) => ({ id: `${away},${home}`, home, away, kick: now + h * H, spread: 3, total: 45 })), S = Object.fromEntries(Object.keys(roster()).map((i) => [i, 5000]));
 test("32 real team codes", () => assert.equal(new Set(CK.CODES).size, 32));
@@ -21,3 +22,8 @@ test("scrambled or empty rankings are refused", () => { const rows = ["QB", "RB"
 test("last week's prices aren't this week's", () => { const a = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [i, 4000 + i])); assert.equal(CK.repeat(a, { ...a }), true); assert.equal(CK.repeat(a, Object.fromEntries(Object.entries(a).map(([k, v]) => [k, k % 2 ? v : v + 100]))), false); assert.equal(CK.repeat(a, null), false); });
 test("vanished stars and impossible projections are named", () => { const g = (o) => ({ id: "1", name: "Star Back", pos: "RB", kick: now + H, sal: 11200, proj: 20, ...o }); assert.equal(CK.projections([g()], { 1: 11200 }, { 1: 21 }, now), ""); assert.match(CK.projections([], { 1: 11200 }, {}, now), /missing from MFL's player list: a \$11,200/); assert.match(CK.projections([g({ proj: null })], { 1: 11200 }, {}, now), /no projection for Star Back/); assert.match(CK.projections([g({ proj: 1 })], { 1: 11200 }, { 1: 23.8 }, now), /fell from 23.8 to 1.0/); assert.match(CK.projections([g({ proj: null, wild: 80.9 })], { 1: 11200 }, {}, now), /impossible projection for Star Back \(81\)/); assert.equal(CK.projections([g({ proj: null, out: true })], { 1: 11200 }, {}, now), ""); });
 test("an injury list missing a quarter of its names is refused close to kickoff only", () => { assert.match(CK.injuries(100, 156, true), /fell from 156/); assert.equal(CK.injuries(100, 156, false), ""); });
+
+test("the odds feed's refusals are explained without echoing anything", () => {
+  assert.match(CK.oddsError('{"message":"API key is not valid abc123","error_code":"INVALID_KEY"}'), /doesn't recognize/); assert.match(CK.oddsError('{"error_code":"OUT_OF_USAGE_CREDITS"}'), /reset on the 1st/); assert.equal(CK.oddsError("abc123 whatever"), "");
+  for (const c of ["INVALID_KEY", "OUT_OF_USAGE_CREDITS", "MISSING_KEY", "DEACTIVATED_KEY"]) assert.ok(CK.KEY.test(CK.oddsError(c)) && !WAIT.test(CK.oddsError(c))); assert.ok(CK.KEY.test("Odds feed answered 401"));
+});
