@@ -2,6 +2,8 @@
   "name": "npffl-model",
   "main": "app/worker/index.js",
   "compatibility_date": "2026-12-01",
+  // Every deploy runs the tests first. If one fails, nothing is released and the current version keeps running.
+  "build": { "command": "cd app && npm test", "watch_dir": "app/worker" },
   "workers_dev": true,
   "preview_urls": false,
   "keep_vars": true,

@@ -10,7 +10,7 @@ The NPFFL lineup model and its phone app. Everything runs in one Cloudflare Work
 
 ## How a projection is made
 Player prop lines + expert ranking + Vegas team total, weighted per position. Defenses use the opponent's expected score.
-Before rankings are out, MFL's projections stand in. A player ranked for 8+ points with no line of any kind near kickoff is treated as out (93% of them scored zero in 2023-26); one with a single line is halved.
+Before rankings are out, MFL's projections stand in. A player ranked for 8+ points with no line of any kind near kickoff counts for a fifth (21 such players in 2023-26 scored 20% of their projection); one with a single line is halved.
 
 ## Schedule
 Checks every 5 minutes. Feeds refresh every 3 hours, every 10 minutes within 2.5 hours of a kickoff.
@@ -35,8 +35,14 @@ Other teams' players and picks are discarded on the server until their game kick
 ## New season
 In `wrangler.jsonc` set `MFL_YEAR`, `MFL_LEAGUE`, `MFL_BASE` and `SEASON_START` (the Tuesday before week 1).
 
+## When something breaks
+- Red box in the app: a feed failed or looked wrong. The last good data stays in use. Report names the feed and the reason.
+- `/health` (no sign-in, no private data) answers 200 when the app is running on schedule, 503 when it isn't. `.github/workflows/watch.yml` asks it before kickoffs once the repository variable `APP_URL` is set.
+- Bad release: Cloudflare > Workers & Pages > npffl-model > Deployments > the three dots beside the last good version > Rollback. That restores the code, not the saved data. Then revert the commit on `main`, or the next push brings it back.
+- App down: set the lineup on MFL's own page.
+
 ## Releases and backup
-Every push to `main` deploys. Raise `VERSION` in `app/web/engine.js` so phones reload. Report > Download a backup saves the season's projections, lines and grades for the next refit.
+Every push to `main` runs the app tests, then deploys. A failed test stops the release and the current version keeps running. In season, no releases from Friday to Monday night unless something is broken. Each release is tagged (`v1.10`). Raise `VERSION` in `app/web/engine.js` so phones reload. Report > Download a backup saves the season's projections, lines and grades for the next refit.
 
 ## Tests
 `python -m pytest -q` and `cd app && npm test`

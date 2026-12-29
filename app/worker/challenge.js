@@ -56,7 +56,7 @@ export async function pull(m, force) {
   if (r.week) await m.kicks(r.week); if (m.age("players") > DAY) await m.feed("Player list", () => m.loadPlayers());
   await m.feed("Injuries", () => m.loadInjuries()); await m.feed("Recent games", () => loadForm(m));
   if (r.week) { const lock = Math.min(...m.games(r.week).map((g) => g.kick)), left = lock - m.now(), have = m.get("props:" + r.week, {}), due = r.games.filter((g) => !have[g.id] && g.kick > m.now()); if (due.length && left > 0 && left < (force ? 36 * HOUR : 65 * MIN)) { m.put("propsTry", m.now()); await m.feed("Player props", () => m.loadProps(r.week, due)); } }
-  build(m); await alerts(m);
+  build(m); await m.feed("Projections", () => { if (m.wild?.length) throw new Error(`impossible projection for ${m.wild.slice(0, 4).join(", ")}, so they're left out`); return "none out of range"; }); await alerts(m); if (r.week) await m.watch(r.week);
 }
 
 function build(m) {
@@ -67,7 +67,7 @@ function build(m) {
   if (!cur.length) { field = [...new Set([...(r.prev || []).flatMap((g) => (winner(g) ? [winner(g)] : [g.home, g.away])), ...(r.i === 1 ? byes(G) : [])])]; }
   const P = cur.length ? reach(cur, bye, seed, rate, r.i) : Object.fromEntries(field.map((t) => [t, [0, 0, 0, 0].map((_, q) => (q < r.i ? 0 : q === r.i ? 1 : 0.5 ** (q - r.i)))]));
   const by = {}; for (const g of cur) { const hi = g.total != null && g.spread != null ? (g.total + g.spread) / 2 : null; by[g.home] = [g, true, hi, hi == null ? null : g.total - hi]; by[g.away] = [g, false, hi == null ? null : g.total - hi, hi]; }
-  const PL = m.get("players", {}), I = m.get("inj", {}), F = m.get("po:form", {}), PR = r.week ? m.get("props:" + r.week, {}) : {}, lastWk = Math.max(18, ...(r.prev || []).map((g) => g.week)), out = [];
+  const PL = m.get("players", {}), I = m.get("inj", {}), F = m.get("po:form", {}), PR = r.week ? m.get("props:" + r.week, {}) : {}, wild = (m.wild = []), lastWk = Math.max(18, ...(r.prev || []).map((g) => g.week)), out = [];
   const names = new Set(Object.values(PL).map((d) => nameKey(d[0]))), fs = {}, spare = {}; for (const k of Object.keys(F)) { const [n, pos] = k.split("|"); if (!names.has(n)) (fs[pos] ||= []).push(n); } for (const [g, v] of Object.entries(PR)) spare[g] = Object.keys(v.p).filter((n) => !names.has(n) && Object.keys(v.p[n]).length > 1);
   for (const [id, [name, pos, tm]] of Object.entries(PL)) {
     if (!P[tm]) continue; const x = by[tm], k = nameKey(name), st = I[id]?.[0] || "", long = st === "IR" || st === "SUS", isOut = long || st === "O" || st === "D", side = (rate[tm] || 0) / 2; let form = null, second = null, load = 0, base, now_ = { proj: 0, basis: "" }, own = null, lines = null;
@@ -77,7 +77,8 @@ function build(m) {
       /* bench players still fill spots late */ const bench = second == null ? 0 : 0.5 * second; base = project({ pos, imp: 22.5 + side, second }, W).proj ?? bench;
       if (x) now_ = project({ pos, imp: x[2] ?? 22.5 + side, second, stats: expectedStats(own) }, W, SCORING); if (x && now_.proj == null) now_.proj = bench; if (base < 1.5 && !(now_.proj >= 1.5)) continue;
     }
-    let proj = now_.proj ?? 0, noLine = false; const full = lines && Object.values(lines).filter((v) => Object.keys(v).length > 1).length >= 8; if (pos !== "DEF" && full && now_.props == null && (second ?? 0) >= 8) { const n = own ? Object.keys(own).length : 0; noLine = !n; proj *= n ? 0.5 : 0.05; }
+    let proj = now_.proj ?? 0, noLine = false; const full = lines && Object.values(lines).filter((v) => Object.keys(v).length > 1).length >= 8; if (pos !== "DEF" && full && now_.props == null && (second ?? 0) >= 8) { const n = own ? Object.keys(own).length : 0; noLine = !n; proj *= n ? 0.5 : 0.2; }
+    if (proj > 45 || base > 45) { wild.push(name); continue; }      // no player has ever been worth this much
     if (isOut) proj = 0; if (long) base = 0; else if (isOut || noLine) base *= 0.6; const rd = (v) => Math.round(v * 100) / 100;
     out.push({ load, id, name, pos, team: tm, opp: x ? (x[1] ? x[0].away : x[0].home) : "", home: !!x?.[1], kick: x?.[0].kick || null, proj: rd(proj), base: rd(base), form, props: now_.props ?? null, inj: st, note: I[id]?.[1] || "", out: isOut, noLine, lined: !!lines, imp: x ? (pos === "DEF" ? x[3] : x[2]) : null, key: pos === "DEF" ? `${tm}|DEF` : `${k}|${pos}` });
   }
@@ -108,5 +109,5 @@ export function save(m, { round: name, ids = [] }) {
 async function alerts(m) {
   const d = m.get("po:now"), s = m.get("po:saved", {})[d?.round]; if (!s || !d.lock || !m.get("subs", []).length) return; const left = d.lock - m.now(); if (left <= 0 || left > DAY) return;
   const told = m.get("po:told:" + d.round, {}), bad = s.players.map((p) => d.players.find((q) => q.id === p.id)).filter((p) => p && (p.out || p.noLine) && !told[p.id]); if (!bad.length) return;
-  for (const p of bad) told[p.id] = 1; m.put("po:told:" + d.round, told); for (const p of bad) await m.push({ title: `Playoff Challenge: ${p.name} ${p.out ? "is out" : "has no betting line"}`, body: "Lineups lock at the first kickoff. Tap to see the new plan.", url: "/#challenge" });
+  for (const p of bad) if (await m.push({ title: `Playoff Challenge: ${p.name} ${p.out ? "is out" : "has no betting line"}`, body: "Lineups lock at the first kickoff. Tap to see the new plan.", url: "/#challenge" })) { told[p.id] = 1; m.put("po:told:" + d.round, told); }
 }

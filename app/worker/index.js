@@ -21,7 +21,7 @@ export default {
   async scheduled(_, env, ctx) { ctx.waitUntil(env.MODEL.getByName("main").tick()); },
   async fetch(req, env) {
     const url = new URL(req.url), p = url.pathname, model = env.MODEL.getByName("main");
-    if (OPEN.has(p)) return env.ASSETS.fetch(req);
+    if (OPEN.has(p)) return env.ASSETS.fetch(req); if (p === "/health") { const h = await model.health(); return json(h, h.ok ? 200 : 503); }
     const page = (msg, status) => new Response(loginPage(msg, !!env.APP_PASSCODE), { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...HEAD } });
     if (!env.APP_PASSCODE) return page("", 503);
     if (p === "/login" && req.method === "POST") {
