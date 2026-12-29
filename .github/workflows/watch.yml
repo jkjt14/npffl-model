@@ -1,8 +1,9 @@
 # Asks the live app whether it is running and its data is fresh, shortly before kickoffs. GitHub emails the owner when it fails.
-# Needs a repository variable named APP_URL (Settings > Secrets and variables > Actions > Variables). Skipped until it is set.
 name: watch
 on:
   workflow_dispatch:
+  push:
+    paths: [.github/workflows/watch.yml]
   schedule: # UTC. During Eastern Standard Time: Thu 7:07 pm, Sat 12:07 pm and 3:37 pm, Sun 11:37 am and 12:22 pm
     - cron: "7 0 * 1,9-12 5"
     - cron: "7 17 * 1,12 6"
@@ -12,9 +13,7 @@ on:
 permissions: {}
 jobs:
   health:
-    if: vars.APP_URL != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - env: {APP_URL: "${{ vars.APP_URL }}"}
-        run: curl -sS --fail-with-body --retry 4 --retry-delay 20 --retry-all-errors --max-time 20 "${APP_URL%/}/health"
+      - run: curl -sS --fail-with-body --retry 4 --retry-delay 20 --retry-all-errors --max-time 20 https://npffl-model.jkjt14.workers.dev/health

@@ -37,7 +37,7 @@ In `wrangler.jsonc` set `MFL_YEAR`, `MFL_LEAGUE`, `MFL_BASE` and `SEASON_START` 
 
 ## When something breaks
 - Red box in the app: a feed failed or looked wrong. The last good data stays in use. Report names the feed and the reason.
-- `/health` (no sign-in, no private data) answers 200 when the app is running on schedule, 503 when it isn't. `.github/workflows/watch.yml` asks it before kickoffs once the repository variable `APP_URL` is set.
+- `/health` (no sign-in, no private data) answers 200 when the app is running on schedule, 503 when it isn't. `.github/workflows/watch.yml` asks it before kickoffs.
 - Bad release: Cloudflare > Workers & Pages > npffl-model > Deployments > the three dots beside the last good version > Rollback. That restores the code, not the saved data. Then revert the commit on `main`, or the next push brings it back.
 - App down: set the lineup on MFL's own page.
 
