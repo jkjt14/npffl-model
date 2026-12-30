@@ -1,0 +1,16 @@
+name: fetch-projections
+on:
+  push:
+    branches: [proj-data]
+    paths: [tools/fetch_projections.py, .github/workflows/fetch.yml]
+permissions: {contents: write}
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/fetch_projections.py | tee data/proj_log.txt
+      - run: |
+          git config user.name Claude; git config user.email noreply@anthropic.com
+          git add data; git commit -m "Weekly projections 2023-26 (Sleeper, ESPN)"; git push
