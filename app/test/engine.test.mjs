@@ -20,3 +20,7 @@ test("pick'em keeps started games and uses each rank once", () => {
   assert.deepEqual(c.g0, ["A0", 2]); assert.deepEqual(Object.values(c).map((x) => x[1]).sort(), [1, 2, 3, 4]); assert.deepEqual(c.g3, ["A3", 4]);
   const o = E.poolOdds(g, [{ id: "me", before: 5, avg: 5, picks: {}, active: true }, { id: "b", before: 0, avg: 5, picks: {}, active: true }], "me", c, 0, 2000); assert.ok(o[0].win > o[1].win);
 });
+test("the arithmetic shown for betting lines adds up to the number used", async () => {
+  const { propParts, propPoints } = await import("../web/engine.js"), S = [{ py: 251, pt: 1.7, ry: 22, td: 0.2 }, { py: 240, pt: 1.4 }, { ry: 72, cy: 22, rc: 3, td: 0.65 }, { ry: 40, td: 0.3 }, { cy: 61, rc: 5.1, td: 0.4 }, { cy: 33, td: 0.2 }];
+  for (const pos of ["QB", "RB", "WR", "TE"]) for (const s of S) { const t = propPoints(pos, s), P = propParts(pos, s); if (t == null) assert.equal(P.length, 0); else assert.ok(Math.abs(P.reduce((a, x) => a + x.pts, 0) - t) < 1e-9, pos); }
+});

@@ -1,5 +1,5 @@
 // The NPFFL engine, shared by the cloud service and the phone. Mirrors the Python in /engine (app/test checks they agree).
-export const VERSION = "1.14";      // raise with every release: the phone reloads itself when the server is newer
+export const VERSION = "1.15";      // raise with every release: the phone reloads itself when the server is newer
 // Messages that mean "not posted yet", not "broken"
 export const WAIT = /still last week|no prop lines|isn't set|salaries on MFL yet|MFL projections yet|aren't final|no lineup posted/;
 const NEG = -1e9;
@@ -87,6 +87,15 @@ export function propPoints(pos, s, c = { py: 0.025, pt: 4, rec: 0.5, te: 1 }) {
   if (pos === "RB" && has(s.ry) && has(s.td)) p = 0.1 * s.ry + 0.05 * d(s.cy, 10) + c.rec * d(s.rc, 1.2) + 6 * s.td - 0.1;
   if ((pos === "WR" || pos === "TE") && has(s.cy) && has(s.td)) p = 0.05 * s.cy + (pos === "TE" ? c.te : c.rec) * d(s.rc, s.cy / 11.5) + 6 * s.td - 0.05;
   return p;
+}
+
+/** The same sum as propPoints, one line per stat, so the screen can show the arithmetic. A dash means no line, so a typical value stands in. */
+export function propParts(pos, s, c = { py: 0.025, pt: 4, rec: 0.5, te: 1 }) {
+  const r = (label, v, typical, per, digits = 0) => ({ label, v: has(v) ? v : typical, per, digits, typical: !has(v), pts: (has(v) ? v : typical) * per }), flat = (label, pts) => ({ label, pts });
+  if (propPoints(pos, s, c) == null) return [];
+  if (pos === "QB") return [r("passing yards", s.py, 0, c.py), r("passing TDs", s.pt, 0, c.pt, 2), r("rushing yards", s.ry, 10, 0.1), r("rushing TDs", s.td, 0.1, 6, 2), flat("Usual interceptions and fumbles", -1.9)];
+  if (pos === "RB") return [r("rushing yards", s.ry, 0, 0.1), r("catches", s.rc, 1.2, c.rec, 1), r("receiving yards", s.cy, 10, 0.05), r("touchdowns", s.td, 0, 6, 2), flat("Usual fumbles and bonuses", -0.1)];
+  return [r("receiving yards", s.cy, 0, 0.05), r("catches", s.rc, s.cy / 11.5, pos === "TE" ? c.te : c.rec, 1), r("touchdowns", s.td, 0, 6, 2), flat("Usual fumbles and bonuses", -0.05)];
 }
 
 /* ---------- projection ---------- */

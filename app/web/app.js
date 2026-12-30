@@ -1,11 +1,11 @@
-import { VERSION, WAIT, bestLineups, poolOdds } from "/engine.js";
+import { propParts, VERSION, WAIT, bestLineups, poolOdds } from "/engine.js";
 import { chance, setup } from "/h2h.js";
 import { ROUNDS, ROUND_NAME, plan } from "/playoffs.js";
 const $ = (s, r = document) => r.querySelector(s), main = $("#main"), esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const day = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "2-digit" }), when = (t) => day.format(new Date(t)).replace(",", "").replace(" AM", "am").replace(" PM", "pm").replace(":00", "");
 const usd = (n) => "$" + Math.round(n).toLocaleString("en-US"), f1 = (x) => (x == null ? "–" : Number(x).toFixed(1)), pct = (x) => (x > 0 && x < 0.01 ? "<1%" : x < 1 && x > 0.99 ? ">99%" : Math.round(x * 100) + "%");
 const ORDER = { QB: 0, RB: 1, WR: 2, TE: 3, DEF: 4 };
-let tab = "lineup", S = null, PK = null, LV = null, RP = null, CH = null, chm = { start: [], hold: [] }, cplan = null, LU = [], better = null, ix = 0, open = null, filter = "QB", find = "", mem = {}, picks = null, odds = null, timer;
+let tab = "lineup", S = null, PK = null, LV = null, RP = null, CH = null, chm = { start: [], hold: [] }, cplan = null, LU = [], field = null, better = null, ix = 0, open = null, filter = "QB", find = "", mem = {}, picks = null, odds = null, timer;
 
 async function api(path, body) {
   let r; try { r = await fetch("/api/" + path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}); } catch { throw new Error("No connection. Try again in a moment."); }
@@ -23,7 +23,7 @@ const started = (p) => p.kick <= S.now;
 function solveAll() {
   const fixed = S.mine.filter((i) => by(i) && started(by(i))), usable = (p) => fixed.includes(p.id) || (!started(p) && !p.out && !(mem.noThu && when(p.kick).startsWith("Thu") && !mem.keep.includes(p.id)));
   const pool = S.players.filter(usable).map((p) => (fixed.includes(p.id) && !(p.proj > 0) ? { ...p, proj: 0.01 } : p)), ok = new Set(pool.map((p) => p.id)), lock = [...new Set([...fixed, ...mem.keep.filter((i) => ok.has(i))])];
-  const c = S.foe && setup(S.players, S.foe, S.now); LU = bestLineups(pool, { k: c ? 60 : 12, lock, ban: mem.drop.filter((i) => !lock.includes(i)), within: c ? 2.5 : 2 }); better = null;
+  const c = S.foe && setup(S.players, S.foe, S.now), ban = mem.drop.filter((i) => !lock.includes(i)); field = { pool, lock, ban }; LU = bestLineups(pool, { k: c ? 60 : 12, lock, ban, within: c ? 2.5 : 2 }); better = null;
   if (c && LU.length) {      // playoffs: near-equal lineups differ in how often they beat this opponent
     for (const l of LU) l.h = chance(l.ids, c); const top = LU[0], best = LU.reduce((a, l) => (l.h.win > a.h.win ? l : a)); LU = LU.slice(0, 12); if (best.h.win - top.h.win >= 0.01) { if (!LU.includes(best)) LU[LU.length - 1] = best; better = { at: LU.indexOf(best), top, best, foe: c }; }
   } ix = Math.min(ix, Math.max(0, LU.length - 1));
@@ -38,12 +38,29 @@ function versus(L) {
   if (!L.h) return ""; const f = S.foe, T = S.foe.players.length, b = better, names = (a, x) => sorted(a.filter((i) => !x.includes(i))).map((p) => last(p)).join(" and ");
   return `<p style="margin-top:12px"><b>${pct(L.h.win)}</b> to beat ${esc(f.name)}, who should score about ${Math.round(L.h.mean - L.h.margin)}${T ? ` with ${T} of 9 started` : ", going by their season"}.</p>${b && ix !== b.at ? `<div class="note"><b>Better odds: ${esc(names(b.best.ids, b.top.ids))} for ${esc(names(b.top.ids, b.best.ids))}.</b> ${pct(b.best.h.win)} instead of ${pct(b.top.h.win)}, for ${(b.top.v - b.best.v).toFixed(1)} fewer projected points. ${whySwitch(b)}<br><button type="button" class="quiet" data-better style="margin-top:10px">See that lineup</button></div>` : b ? "" : ix === 0 ? '<p class="small dim" style="margin-top:4px">No close alternative gives you better odds. This is an estimate, so a few points either way means little.</p>' : ""}`;
 }
+const signed = (x) => (x < 0 ? "\u2212" : "") + Math.abs(x).toFixed(1);
+/** Where his number comes from, in the order the app works it out. */
+function how(p) {
+  if (p.out && !started(p)) return `<p class="why"><b>Not playing.</b> The app won't use him.${p.note ? ` ${esc(p.note)}.` : ""}</p>`;
+  if (p.basis === "mfl") return `<p class="why">MFL's own projection, until this week's expert rankings are out.</p>`;
+  if (p.pos === "DEF") return `<h3>How ${f1(p.proj)} was built</h3><dl><dt>${p.opp} expected to score</dt><dd>${f1(p.oimp)}</dd></dl><p class="why">Defenses use only that number. The fewer points ${p.opp} should score, the higher this goes.</p>`;
+  const L = propParts(p.pos, p.stats || {}), mix = { QB: "about two-thirds betting lines, one-third experts", RB: "almost all betting lines", WR: "about 85% betting lines, 15% experts", TE: "about 60% betting lines, 40% experts" }[p.pos];
+  const rows = L.map((x) => (x.v == null ? `<dt>${x.label}</dt><dd>${signed(x.pts)}</dd>` : `<dt>${x.v.toFixed(x.digits)} ${x.label}${x.typical ? " (typical, no line)" : ""}</dt><dd>${signed(x.pts)}</dd>`)).join("");
+  const cut = p.noLine ? "No sportsbook has a line on him this close to kickoff. Players like that usually don't play, so his number is cut to a fifth." : L.length ? `Blend: ${mix}, plus a small nudge for how many points ${p.team} should score.` : p.lined ? "There aren't enough lines on him, so this is his expert rank with a nudge for his team's expected points." : "Betting lines aren't in yet. Until then this is his expert rank, with a nudge for his team's expected points.";
+  return `<h3>How ${f1(p.proj)} was built</h3><dl>${rows}${L.length ? `<dt class="sum">Betting lines say</dt><dd class="sum">${f1(p.props)}</dd>` : ""}<dt>${p.rank ? `Expert rank ${p.pos}${Math.round(p.rank)} usually scores` : "Not ranked by the experts"}</dt><dd>${f1(p.second)}</dd><dt>${p.team} expected to score</dt><dd>${f1(p.imp)}</dd></dl><p class="why">${cut}${p.note ? ` Injury report: ${esc(p.note)}.` : ""}</p>`;
+}
+/** What the lineup gains or loses with him, found by solving it again. */
+function impact(p) {
+  if (started(p) || p.out || !(p.proj > 0) || !LU.length) return ""; const { pool, lock, ban } = field, top = LU[0], inn = top.ids.includes(p.id); if (lock.includes(p.id) || ban.includes(p.id)) return "";
+  const alt = bestLineups(pool, { k: 1, lock: inn ? lock : [...lock, p.id], ban: inn ? [...ban, p.id] : ban })[0]; if (!alt) return `<p class="why"><b>${inn ? "No lineup fits without him." : "He can't fit under the cap."}</b></p>`;
+  const list = (a, b) => sorted(a.filter((i) => !b.includes(i))).map((q) => last(q)).join(", "), diff = top.v - alt.v, was = list(top.ids, alt.ids), now = list(alt.ids, top.ids), n = diff < 0.05 ? "less than 0.1" : diff.toFixed(1);
+  return `<h3>${inn ? "Why he's in" : "Why he's not in"}</h3><p class="why">${inn ? `Without him, the best the app can do is <b>${n} fewer points</b>: ${esc(now)} for ${esc(was)}.` : `The best lineup with him scores <b>${n} fewer points</b>: ${esc(now)} for ${esc(was)}.`}${diff < 0.5 ? " That's close to a coin flip." : ""}</p>`;
+}
 const shown = (p) => (p.out && p.proj != null && !started(p) ? 0 : p.proj);      // someone who is out is worth nothing, whatever his old ranking says
 function player(p, pips) {
   const isOpen = open === p.id, k = mem.keep.includes(p.id), d = mem.drop.includes(p.id), tag = p.out ? `<span class="tag red">${{ O: "Out", D: "Doubtful", IR: "IR", SUS: "Suspended", PP: "Postponed" }[p.inj]}</span>` : p.noLine ? '<span class="tag red">No line</span>' : p.inj === "Q" ? '<span class="tag">Questionable</span>' : "";
   const mark = pips == null ? "" : `<div class="pips" role="img" aria-label="In ${pips} of ${LU.length} lineups">${LU.map((_, i) => `<i class="${i < pips ? "on" : ""}"></i>`).join("")}</div>`;
-  const s = p.stats || {}, st = [["Passing yards", s.py, 0], ["Passing TDs", s.pt, 1], ["Rushing yards", s.ry, 0], ["Catches", s.rc, 1], ["Receiving yards", s.cy, 0], ["Rush or catch TDs", s.td, 1]].filter((x) => x[1] != null).map((x) => `<dt>${x[0]}</dt><dd>${x[1].toFixed(x[2])}</dd>`).join("");
-  return `<div class="pl"><button type="button" data-open="${p.id}" aria-expanded="${isOpen}"><span class="pos ${p.pos}">${p.pos}</span><span><span class="nm">${esc(p.name)}${k ? '<span class="tag">Keeping</span>' : ""}${d ? '<span class="tag red">Dropped</span>' : ""}${tag}</span><span>${p.home ? "vs" : "at"} ${p.opp}, ${started(p) ? "started" : when(p.kick)}</span>${mark}</span><span class="pj"><b>${f1(shown(p))}</b><span>${usd(p.sal)}</span></span></button>${isOpen ? `<div class="more"><dl>${p.pos === "DEF" ? `<dt>${p.opp} expected to score</dt><dd>${f1(p.oimp)}</dd>` : `<dt>Betting lines say</dt><dd>${p.props == null ? (p.lined ? (p.noLine ? "no line" : "not enough lines") : "not bought yet") : f1(p.props)}</dd><dt>Expert ranking says</dt><dd>${f1(p.second)}${p.rank ? ` (${p.pos}${Math.round(p.rank)})` : ""}</dd><dt>${p.team} expected to score</dt><dd>${f1(p.imp)}</dd>`}${p.mfl != null ? `<dt>MFL projects</dt><dd>${f1(p.mfl)}</dd>` : ""}${st}${p.note ? `<dt>Injury</dt><dd>${esc(p.note)}</dd>` : ""}</dl>${started(p) ? "" : `<div class="row"><button type="button" class="quiet ${k ? "on" : ""}" data-keep="${p.id}">${k ? "Stop keeping" : "Keep"}</button><button type="button" class="quiet ${d ? "on" : ""}" data-drop="${p.id}">${d ? "Allow again" : "Drop"}</button></div>`}</div>` : ""}</div>`;
+  return `<div class="pl"><button type="button" data-open="${p.id}" aria-expanded="${isOpen}"><span class="pos ${p.pos}">${p.pos}</span><span><span class="nm">${esc(p.name)}${k ? '<span class="tag">Keeping</span>' : ""}${d ? '<span class="tag red">Dropped</span>' : ""}${tag}</span><span>${p.home ? "vs" : "at"} ${p.opp}, ${started(p) ? "started" : when(p.kick)}</span>${mark}</span><span class="pj"><b>${f1(shown(p))}</b><span>${usd(p.sal)}</span></span></button>${isOpen ? `<div class="more">${how(p)}${impact(p)}${started(p) ? "" : `<div class="row"><button type="button" class="quiet ${k ? "on" : ""}" data-keep="${p.id}">${k ? "Stop keeping" : "Keep"}</button><button type="button" class="quiet ${d ? "on" : ""}" data-drop="${p.id}">${d ? "Allow again" : "Drop"}</button></div>`}</div>` : ""}</div>`;
 }
 function vLineup() {
   if (S.week > 18) return '<section><h2>The NPFFL season is done</h2><p style="margin-top:8px">Use Challenge for the playoffs. Your season grades are under Report.</p></section>';
@@ -63,6 +80,7 @@ function vLineup() {
   <div class="step"><button type="button" data-ix="-1" aria-label="Previous lineup" ${ix ? "" : "disabled"}>‹</button><div><b>Lineup ${ix + 1} of ${LU.length}</b><br><span class="small dim">${ix ? `${esc(ins.map((p) => last(p)).join(", "))} for ${esc(outs.map((p) => last(p)).join(", "))}` : "Highest projection"}</span></div><button type="button" data-ix="1" aria-label="Next lineup" ${ix < LU.length - 1 ? "" : "disabled"}>›</button></div>
   ${LU.length > 1 ? `<p class="small dim" style="margin-top:8px">All ${LU.length} are within ${gap.toFixed(1)} points, ${better ? "so go by the odds" : "so it's a coin flip between them"}. The bars under each name show how many he's in.</p>` : ""}
   <div class="sheet">${P.map((p) => player(p, cnt(p.id))).join("")}</div>
+  <p class="small dim" style="margin-top:10px">This is the highest-scoring legal lineup under $60,000, out of every combination. Tap a player to see how his number was built and why he's in.</p>
   <button type="button" class="go wide" data-send style="margin-top:16px" ${onMfl ? "disabled" : ""}>${onMfl ? "MFL has this lineup" : "Send this lineup to MFL"}</button>
   <p class="small dim" style="margin-top:8px">${S.mine.length === 9 ? (onMfl ? "" : "MFL has a different lineup in now.") : S.mine.length ? `MFL shows ${S.mine.length} starters now.` : "MFL has no lineup from you this week."}</p>
   <label class="sw"><input type="checkbox" data-thu ${mem.noThu ? "checked" : ""}> Leave out Thursday players</label>${mem.keep.length || mem.drop.length ? '<button type="button" class="quiet" data-clear>Clear my changes</button>' : ""}</section>`;
