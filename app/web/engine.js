@@ -1,5 +1,5 @@
 // The NPFFL engine, shared by the cloud service and the phone. Mirrors the Python in /engine (app/test checks they agree).
-export const VERSION = "1.20";      // raise with every release: the phone reloads itself when the server is newer
+export const VERSION = "1.21";      // raise with every release: the phone reloads itself when the server is newer
 // Messages that mean "not posted yet", not "broken"
 export const WAIT = /still last week|no prop lines|isn't set|salaries on MFL yet|MFL projections yet|aren't final|no lineup posted/;
 const NEG = -1e9;
@@ -115,6 +115,14 @@ export function project(p, W, scoring) {
 
 /** Points from projected stats under the league's scoring. s: pass_yd, pass_td, pass_int, rush_yd, rush_td, rec, rec_yd, rec_td, fum_lost */
 export const statPoints = (pos, s) => { const v = (k) => Number(s[k]) || 0; return 0.025 * v("pass_yd") + 4 * v("pass_td") - 2 * v("pass_int") + 0.1 * v("rush_yd") + 6 * (v("rush_td") + v("rec_td")) + 0.05 * v("rec_yd") + (pos === "TE" ? 1 : 0.5) * v("rec") - 2 * v("fum_lost"); };
+/** ESPN numbers its stats. Same scoring as Sleeper's, from the raw stats, and only this season's projection for this exact week. */
+const ESPN = { 3: "pass_yd", 4: "pass_td", 20: "pass_int", 24: "rush_yd", 25: "rush_td", 53: "rec", 42: "rec_yd", 43: "rec_td", 72: "fum_lost" }, ESPN_POS = { 1: "QB", 2: "RB", 3: "WR", 4: "TE" };
+export function espnPoints(d, year, week) {
+  const o = {}; for (const { player: p } of d?.players || []) {
+    const pos = ESPN_POS[p?.defaultPositionId], s = pos && (p.stats || []).find((x) => x.statSourceId === 1 && x.statSplitTypeId === 1 && x.seasonId === year && x.scoringPeriodId === week); if (!s) continue;
+    const v = statPoints(pos, Object.fromEntries(Object.entries(ESPN).map(([i, n]) => [n, s.stats?.[i]]))), k = `${nameKey(p.fullName)}|${pos}`; if (v > 0 && v < 40 && !(o[k] > v)) o[k] = Math.round(v * 100) / 100;
+  } return o;
+}
 /** Before a game's lines are bought. p.stat: projected stats scored as above. Null when there's nothing better than project(). */
 export function early(p, E) {
   if (p.pos === "DEF" || p.props != null || !(p.stat > 0) || !has(p.imp)) return null; const di = p.imp - 22.5, run = (key, x) => { const c = E[key][p.pos]; return { proj: Math.max(0, x.reduce((a, v, i) => a + v * c[i + 1], c[0])), basis: key }; };

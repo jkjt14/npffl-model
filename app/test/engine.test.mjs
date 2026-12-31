@@ -27,5 +27,11 @@ test("the arithmetic shown for betting lines adds up to the number used", async 
 test("early-week blend is used only before lines, and falls back cleanly", async () => {
   const { early, statPoints } = await import("../web/engine.js"), E = (await import("../web/early.js")).default, p = { pos: "RB", imp: 24, stat: 15, second: 14, props: null };
   assert.ok(Math.abs(statPoints("TE", { rec: 5, rec_yd: 60, rec_td: 0.5 }) - 11) < 1e-9); assert.ok(Math.abs(statPoints("RB", { rush_yd: 80, rush_td: 0.6, rec: 3, rec_yd: 20, fum_lost: 0.1 }) - 13.9) < 1e-9);
-  const e = early(p, E); assert.equal(e.basis, "stat+second+di"); assert.ok(e.proj > 13 && e.proj < 17); for (const q of [{ ...p, props: 14 }, { ...p, stat: null }, { ...p, pos: "DEF" }, { ...p, imp: null }]) assert.equal(early(q, E), null);
+  for (const B of Object.values(E)) { const e = early(p, B); assert.equal(e.basis, "stat+second+di"); assert.ok(e.proj > 13 && e.proj < 17); for (const q of [{ ...p, props: 14 }, { ...p, stat: null }, { ...p, pos: "DEF" }, { ...p, imp: null }]) assert.equal(early(q, B), null); }
 });
+test("ESPN's stats: this week's projection only, scored our way", async () => {
+  const { espnPoints } = await import("../web/engine.js"), st = (o, s) => ({ statSourceId: 1, statSplitTypeId: 1, seasonId: 2026, scoringPeriodId: 17, stats: s, ...o }), pl = (n, pos, ...stats) => ({ player: { fullName: n, defaultPositionId: pos, stats } });
+  const o = espnPoints({ players: [pl("Al Back", 2, st({ statSourceId: 0 }, { 24: 200 }), st({}, { 24: 80, 25: 0.5, 53: 3, 42: 20, 72: 0.1 })), pl("Old Week", 3, st({ scoringPeriodId: 16 }, { 53: 9, 42: 99 })), pl("A Tight", 4, st({}, { 53: 5, 42: 60 })), pl("K Kicker", 5, st({}, { 24: 50 })), pl("No Stats", 1), {}] }, 2026, 17);
+  assert.deepEqual(o, { "al back|RB": 13.3, "a tight|TE": 8 }); assert.deepEqual(espnPoints(null, 2026, 17), {});
+});
+test("ESPN is left out when it doesn't resemble Sleeper", async () => { const { disagree } = await import("../worker/checks.js"), b = Object.fromEntries(Array.from({ length: 60 }, (_, i) => ["p" + i, 8 + i / 10])), up = (d) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v + d])); assert.equal(disagree(up(1.5), b), false); assert.equal(disagree(up(5), b), true); assert.equal(disagree({}, b), true); assert.equal(disagree(up(1), {}), false); });

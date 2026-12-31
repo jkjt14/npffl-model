@@ -76,3 +76,5 @@ export function oddsError(body) {
   const c = String(body).match(/\b(INVALID_KEY|MISSING_KEY|DEACTIVATED_KEY|OUT_OF_USAGE_CREDITS|EXCEEDED_FREQ_LIMIT)\b/)?.[1];
   return { INVALID_KEY: "the odds feed doesn't recognize the key. Paste it again in Cloudflare", MISSING_KEY: "the odds feed didn't get a key. Paste it again in Cloudflare", DEACTIVATED_KEY: "the odds feed has turned this key off", OUT_OF_USAGE_CREDITS: "the betting-line credits are used up. They reset on the 1st", EXCEEDED_FREQ_LIMIT: "the odds feed asked us to slow down" }[c] || "";
 }
+/** True when two sets of projections for the same week clearly aren't about the same thing. Normal gaps between sites are 1 to 2 points a player. */
+export function disagree(a, b) { const d = Object.keys(b).filter((k) => b[k] >= 8).map((k) => Math.abs((a[k] ?? 0) - b[k])).sort((x, y) => x - y); return d.length >= 40 && d[d.length >> 1] > 3; }
