@@ -6,7 +6,8 @@ B = f"https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/{Y}"
 only = {"filterStatsForSourceIds": {"value": [1]}, "filterStatsForSplitTypeIds": {"value": [1]}, "filterStatsForScoringPeriodIds": {"value": [W]}, "filterStatsForExternalIds": {"value": [Y]}}
 top = {"filterStatsForTopScoringPeriodIds": {"value": 1, "additionalValue": [f"11{Y}{W}"]}}
 K = f"{B}/segments/0/leaguedefaults/3?scoringPeriodId={W}&view=kona_player_info"; P = f"{B}/players?scoringPeriodId={W}&view=kona_player_info"
-U = {"a_only": (K, {"X-Fantasy-Filter": F(400, 0, only)}), "b_top": (K, {"X-Fantasy-Filter": F(400, 0, top)}), "c_page2": (K, {"X-Fantasy-Filter": F(100, 100, only)}), "d_playercard": (K.replace("kona_player_info", "kona_playercard"), {"X-Fantasy-Filter": F(100, 0, only)})}
+rk = {"filterRanksForScoringPeriodIds": {"value": [W]}, "filterRanksForRankTypes": {"value": ["STANDARD"]}, "filterRanksForSlotIds": {"value": [0]}}
+U = {f"p{i}": (K, {"X-Fantasy-Filter": F(100, i * 100, {**top, **rk})}) for i in range(3)}
 for n, (u, h) in U.items():
     for ua in ("npffl-model",):
         try:
