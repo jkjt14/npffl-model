@@ -167,7 +167,17 @@ export class Model extends DurableObject {
     const note = `${n} of ${want} games bought, ${this.get("credits") ?? "?"} credits left${cut.length ? `. Skipped to protect credits: ${cut.join(", ")}` : ""}`; if (miss.length) throw new Error(`${note}. Check ${miss.join(", ")}`); return note;
   }
   /** Your own starters on MFL. The reply lists every team; the others are dropped here, unread. */
-  async loadMine(w) { const had = this.get("mine:" + w, []), o = own(await this.mfl("weeklyResults", { W: w }), "weeklyResults", this.me), ids = list(o?.player).filter((p) => p.status === "starter").map((p) => pad5(p.id)); const s = ids.length ? ids : String(o?.starters || "").split(",").filter(Boolean).map(pad5); if (!s.length && had.length) throw new Error("MFL sent back no lineup for you, so the last one it showed stays"); this.put("mine:" + w, s); return `${s.length} starters on MFL`; }
+  /** Joel's own lineup. MFL's results feed is empty until games start, so ask live scoring next, then use the last lineup he sent from here. Only his own team is ever read. */
+  async loadMine(w) {
+    const starters = (o) => { const L = list(o?.players?.player || o?.player).filter((p) => !p.status || p.status === "starter").map((p) => pad5(p.id)); return L.length ? L : String(o?.starters || "").split(",").filter(Boolean).map(pad5); }, set = (ids, from, note) => { this.put("mine:" + w, ids); this.put("mineFrom:" + w, from); return note; };
+    const s = starters(own(await this.mfl("weeklyResults", { W: w }), "weeklyResults", this.me)); if (s.length) return set(s, "mfl", `${s.length} starters on MFL`);
+    let l = null, n = 0; try { l = own(await this.mfl("liveScoring", { W: w, DETAILS: "1" }), "liveScoring", this.me); n = num(l?.playersYetToPlay) + num(l?.playersCurrentlyPlaying); } catch { }
+    const t = starters(l); if (t.length === 9) return set(t, "mfl", "9 starters on MFL");
+    const had = this.get("mine:" + w, []), row = this.sql.exec("SELECT d FROM sent WHERE week=? AND kind='lineup' AND ok=1 ORDER BY at DESC LIMIT 1", w).toArray()[0], last = row ? JSON.parse(row.d) : null;
+    if (had.length && this.get("mineFrom:" + w) === "mfl") throw new Error("MFL sent back no lineup for you, so the last one it showed stays");
+    if (last) return set(last, "sent", `using the lineup you last sent from here. ${n === 9 ? "MFL shows 9 starters but not their names" : "MFL doesn't show lineups until games start"}`);
+    return set([], "", "MFL shows no lineup for you yet. It may not until games start");
+  }
 
   /* ---------- projections ---------- */
   build(w) {
@@ -300,7 +310,7 @@ export class Model extends DurableObject {
   state(seen) {
     const stamp = [VERSION, this.week(), ...["now:", "mine:", "sal:"].map((k) => this.age(k + this.week())).map((a) => (a === Infinity ? 0 : this.now() - a)), this.get("subs", []).length, this.get("noThu", false), w16(this)].join("-"); if (seen && seen === stamp) return { version: VERSION, same: true, now: this.now() };
     const w = this.week(), P = this.get("now:" + w, []), mine = this.get("mine:" + w, []), now = this.now(), G = this.games(w), have = this.get("props:" + w, {}), can = propsDue(G, have, now, true);
-    return { version: VERSION, stamp, week: w, now, projAt: P.length ? now - this.age("now:" + w) : null, players: P.map(({ stats, note, ...p }) => ({ ...p, note, stats })), mine, swaps: mine.length ? this.swaps(P, mine) : [], foe: this.foe(w), noThu: this.get("noThu", false), games: G, feeds: this.get("feeds", {}), credits: this.get("credits"), propsReady: Object.keys(have).length, propsAt: Math.min(...G.filter((g) => g.kick > now && have[g.id]).map((g) => have[g.id].at)), propsCost: can.length * COST,
+    return { version: VERSION, stamp, week: w, now, projAt: P.length ? now - this.age("now:" + w) : null, players: P.map(({ stats, note, ...p }) => ({ ...p, note, stats })), mine, swaps: mine.length ? this.swaps(P, mine) : [], foe: this.foe(w), noThu: this.get("noThu", false), mineFrom: this.get("mineFrom:" + w, ""), games: G, feeds: this.get("feeds", {}), credits: this.get("credits"), propsReady: Object.keys(have).length, propsAt: Math.min(...G.filter((g) => g.kick > now && have[g.id]).map((g) => have[g.id].at)), propsCost: can.length * COST,
       missing: ["MFL_APIKEY", "ODDS_KEY"].filter((k) => !this.env[k]), lastSent: this.sql.exec("SELECT at,d,ok,reply FROM sent WHERE week=? AND kind='lineup' ORDER BY at DESC LIMIT 1", w).toArray().filter((r) => now - r.at < 6 * HOUR && !JSON.parse(r.d).every((i) => mine.includes(i)))[0] || null, alerts: this.get("subs", []).length, mflPage: `${this.env.MFL_BASE}/${this.env.MFL_YEAR}/options?L=${this.env.MFL_LEAGUE}&O=02` };
   }
   /** Joel's Thursday rule. Kept here, not on the phone, so alerts follow it too. */
@@ -316,7 +326,7 @@ export class Model extends DurableObject {
     const late = T.filter((p) => p.kick <= now && !mine.includes(p.id)); if (late.length) throw new Error(`${late[0].name}'s game has already started.`);
     const lost = mine.filter((i) => by.get(i)?.kick <= now && !ids.includes(i)); if (lost.length) throw new Error(`${by.get(lost[0]).name} has already played and has to stay in.`);
     const r = await this.post({ TYPE: "lineup", W: String(w), STARTERS: ids.join(",") }); this.sql.exec("INSERT INTO sent VALUES(?,?,?,?,?,?)", w, now, "lineup", JSON.stringify(ids), r.ok ? 1 : 0, r.text); if (r.ok) this.freeze(w, "lineup", ids, P, now);
-    await this.feed("Your MFL lineup", () => this.loadMine(w)); const on = this.get("mine:" + w, []), match = on.length === 9 && ids.every((i) => on.includes(i));
+    await this.feed("Your MFL lineup", () => this.loadMine(w)); const on = this.get("mine:" + w, []), match = this.get("mineFrom:" + w) === "mfl" && on.length === 9 && ids.every((i) => on.includes(i));
     return { ok: r.ok, confirmed: match, reply: r.ok ? "" : r.text, state: this.state() };
   }
 

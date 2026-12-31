@@ -89,8 +89,8 @@ function vLineup() {
   ${LU.length > 1 ? `<p class="small dim" style="margin-top:8px">All ${LU.length} are within ${gap.toFixed(1)} points, ${better ? "so go by the odds" : "so it's a coin flip between them"}. The bars under each name show how many he's in.</p>` : ""}
   <div class="sheet">${P.map((p) => player(p, cnt(p.id))).join("")}</div>
   <p class="small dim" style="margin-top:10px">This is the highest-scoring legal lineup under $60,000, out of every combination. Tap a player to see how his number was built and why he's in.</p>
-  <button type="button" class="go wide" data-send style="margin-top:16px" ${onMfl ? "disabled" : ""}>${onMfl ? "MFL has this lineup" : "Send this lineup to MFL"}</button>
-  <p class="small dim" style="margin-top:8px">${S.mine.length === 9 ? (onMfl ? "" : "MFL has a different lineup in now.") : S.mine.length ? `MFL shows ${S.mine.length} starters now.` : "MFL has no lineup from you this week."}</p>
+  <button type="button" class="go wide" data-send style="margin-top:16px" ${onMfl ? "disabled" : ""}>${onMfl ? (S.mineFrom === "sent" ? "You already sent this lineup" : "MFL has this lineup") : "Send this lineup to MFL"}</button>
+  <p class="small dim" style="margin-top:8px">${S.mine.length === 9 ? (onMfl ? "" : S.mineFrom === "sent" ? "The last lineup you sent from here was different." : "MFL has a different lineup in now.") : S.mine.length ? `MFL shows ${S.mine.length} starters now.` : "The app can't see a lineup from you on MFL. MFL may not show it until games start."}</p>
   ${thursday()}${mem.keep.length || mem.drop.length ? '<button type="button" class="quiet" data-clear>Clear my changes</button>' : ""}</section>`;
   return h + pool();
 }
@@ -166,7 +166,7 @@ async function show(t) {
 async function work(b, label, fn) { const t = b.textContent; b.disabled = true; b.textContent = label; try { await fn(); } catch (e) { toast(e.message); } finally { b.disabled = false; b.textContent = t; draw(); } }
 async function sendLineup(ids, b) {
   const L = sorted(ids); if (!(await ask("Send to MFL?", `<ul>${L.map((p) => `<li><b>${p.pos}</b> ${esc(p.name)}</li>`).join("")}</ul>`, "Send lineup"))) return;
-  await work(b, "Sending", async () => { const r = await api("lineup", { ids }); S = r.state; toast(r.ok ? (r.confirmed ? "Sent. MFL shows this lineup." : "MFL accepted it, but doesn't show it yet. Refresh to check.") : "MFL said no: " + r.reply); });
+  await work(b, "Sending", async () => { const r = await api("lineup", { ids }); S = r.state; toast(r.ok ? (r.confirmed ? "Sent. MFL shows this lineup." : "MFL accepted this lineup.") : "MFL said no: " + r.reply); });
 }
 document.addEventListener("click", async (ev) => {
   const b = ev.target.closest("button"); if (!b) return; const d = b.dataset;
