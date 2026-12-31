@@ -1,5 +1,5 @@
 // The NPFFL engine, shared by the cloud service and the phone. Mirrors the Python in /engine (app/test checks they agree).
-export const VERSION = "1.15";      // raise with every release: the phone reloads itself when the server is newer
+export const VERSION = "1.16";      // raise with every release: the phone reloads itself when the server is newer
 // Messages that mean "not posted yet", not "broken"
 export const WAIT = /still last week|no prop lines|isn't set|salaries on MFL yet|MFL projections yet|aren't final|no lineup posted/;
 const NEG = -1e9;
@@ -111,6 +111,14 @@ export function project(p, W, scoring) {
   if (props != null) return run("props+di", [props, di]);
   if (second != null && second >= 4) return run("second+di", [second, di]);
   return { proj: null, basis: "", props, second };
+}
+
+/** Points from projected stats under the league's scoring. s: pass_yd, pass_td, pass_int, rush_yd, rush_td, rec, rec_yd, rec_td, fum_lost */
+export const statPoints = (pos, s) => { const v = (k) => Number(s[k]) || 0; return 0.025 * v("pass_yd") + 4 * v("pass_td") - 2 * v("pass_int") + 0.1 * v("rush_yd") + 6 * (v("rush_td") + v("rec_td")) + 0.05 * v("rec_yd") + (pos === "TE" ? 1 : 0.5) * v("rec") - 2 * v("fum_lost"); };
+/** Before a game's lines are bought. p.stat: projected stats scored as above. Null when there's nothing better than project(). */
+export function early(p, E) {
+  if (p.pos === "DEF" || p.props != null || !(p.stat > 0) || !has(p.imp)) return null; const di = p.imp - 22.5, run = (key, x) => { const c = E[key][p.pos]; return { proj: Math.max(0, x.reduce((a, v, i) => a + v * c[i + 1], c[0])), basis: key }; };
+  return p.second != null ? run("stat+second+di", [p.stat, p.second, di]) : p.stat >= 4 ? run("stat+di", [p.stat, di]) : null;
 }
 
 /* ---------- exact lineup solver: best lineup, then the near-ties ---------- */

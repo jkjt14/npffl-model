@@ -1,12 +1,12 @@
 // The model's memory and schedule. One object holds everything: feeds, projections, history, alerts.
 import { DurableObject } from "cloudflare:workers";
-import { FULLTEAM, bestLineups, expectedStats, findName, nameKey, normCdf, parseProps, playerSD, project, team, chalk, guessHidden, VERSION, WAIT } from "../web/engine.js";
+import { FULLTEAM, early, statPoints, bestLineups, expectedStats, findName, nameKey, normCdf, parseProps, playerSD, project, team, chalk, guessHidden, VERSION, WAIT } from "../web/engine.js";
 import W from "../web/weights.js";
 import SEED from "./seed.js";
 import { newKeys, send } from "./push.js";
 import * as PO from "./challenge.js";
 import * as CK from "./checks.js";
-import { bracket, usual } from "../web/h2h.js"; import { better, look, words } from "./nudge.js";
+import EARLY from "../web/early.js"; import { bracket, usual } from "../web/h2h.js"; import { better, look, words } from "./nudge.js";
 
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR, POS = { QB: "QB", RB: "RB", WR: "WR", TE: "TE", Def: "DEF", DEF: "DEF" };
 const PROPS = "player_pass_yds,player_pass_tds,player_rush_yds,player_receptions,player_reception_yds,player_anytime_td", COST = 6, KEEP = 30;
@@ -92,6 +92,15 @@ export class Model extends DurableObject {
   /** Remember when a source's contents last changed, which isn't the same as when it was last checked. */
   mark(name, v) { const h = CK.print(v), o = this.get("src:" + name); if (o?.[0] !== h) this.put("src:" + name, [h, this.now()]); }
 
+  /** Sleeper's projected stats, for games whose lines aren't in yet. An extra, not a need: if it's down, those players fall back to rankings and Vegas. */
+  async loadStats(w) {
+    let r, L; try { r = await fetch(`${this.env.STATS_BASE}/projections/nfl/${this.env.MFL_YEAR}/${w}?season_type=regular&position[]=QB&position[]=RB&position[]=WR&position[]=TE`, { headers: { Accept: "application/json", "User-Agent": "npffl-model" }, signal: AbortSignal.timeout(20000) }); L = r.ok ? await r.json() : null; } catch { }
+    const o = {}, near = this.games(w), lo = near[0].kick - 2 * DAY, hi = near.at(-1).kick + 2 * DAY;
+    if (Array.isArray(L)) for (const x of L) { const p = x?.player, pos = p?.position === "FB" ? "RB" : p?.position, at = Date.parse(x?.date || ""); if (!["QB", "RB", "WR", "TE"].includes(pos) || !(at > lo - DAY && at < hi)) continue; const v = statPoints(pos, x.stats || {}), k = `${nameKey(`${p.first_name} ${p.last_name}`)}|${pos}`; if (v > 0 && v < 40 && !(o[k] > v)) o[k] = Math.round(v * 100) / 100; }
+    const n = Object.values(o).filter((v) => v >= 6).length; if (n >= 80 && n <= 260) { this.put("stats:" + w, o); return `${n} players projected for 6 or more, used until their betting lines are in`; }
+    if (this.age("stats:" + w) > DAY) this.put("stats:" + w, {}); return "not available right now, so players without lines use rankings and Vegas";
+  }
+
   async loadGames() {
     const y = String(this.env.MFL_YEAR), note = () => `${this.games(this.week()).filter((g) => g.total != null && g.spread != null).length} of ${this.games(this.week()).length} games with lines this week`, f = await this.raw("/nflverse/nfldata/master/data/games.csv", "NFL schedule", "tag:games:" + y); if (!f) return note();
     const at = f.text.indexOf(`\n${y}_`), rows = at < 0 ? [] : csv(f.text.slice(0, f.text.indexOf("\n")) + f.text.slice(at), (r) => r.season === y);
@@ -162,7 +171,7 @@ export class Model extends DurableObject {
 
   /* ---------- projections ---------- */
   build(w) {
-    const now = this.now(), G = this.games(w), S = this.get("sal:" + w, {}), PL = this.get("players", {}), I = this.get("inj", {}), R = this.get("rank:" + w, {}), PR = this.get("props:" + w, {}), M = this.get("mflp:" + w, {}), by = {};
+    const now = this.now(), G = this.games(w), S = this.get("sal:" + w, {}), PL = this.get("players", {}), I = this.get("inj", {}), R = this.get("rank:" + w, {}), PR = this.get("props:" + w, {}), M = this.get("mflp:" + w, {}), PS = this.get("stats:" + w, {}), by = {};
     for (const g of G) { by[g.home] = [g, true]; by[g.away] = [g, false]; }
     const out = [], keys = new Set(Object.keys(S).map((i) => PL[i] && nameKey(PL[i][0]))), spare = {}, rspare = Object.keys(R).map((x) => x.split("|")).filter(([n]) => !keys.has(n));
     for (const [g, v] of Object.entries(PR)) spare[g] = Object.keys(v.p).filter((n) => !keys.has(n) && Object.keys(v.p[n]).length > 1);
@@ -170,7 +179,7 @@ export class Model extends DurableObject {
       const d = PL[id]; if (!d) continue; const [name, pos, tm] = d, x = by[tm]; if (!x) continue; const [g, home] = x, k = nameKey(name);
       const hi = g.total != null && g.spread != null ? (g.total + g.spread) / 2 : null, ai = hi == null ? null : g.total - hi, rk = R[`${k}|${pos}`] ? k : findName(k, {}, rspare.filter((x) => x[1] === pos).map((x) => x[0])), c = R[`${rk}|${pos}`] || [], r = c.find((q) => q[2] === tm) || (c.length === 1 && rk === k ? c[0] : null), lines = PR[g.id] && !(PR[g.id].at >= g.kick) ? PR[g.id].p : undefined, own = lines && lines[findName(k, lines, spare[g.id])], st = g.off ? "PP" : I[id]?.[0] || "";
       const p = { id, name, pos, team: tm, opp: home ? g.away : g.home, home, game: g.id, kick: g.kick, sal, imp: home ? hi : ai, oimp: home ? ai : hi, rank: r?.[0] ?? null, fp: r?.[1] ?? null, mfl: M[id] ?? null, inj: st, note: I[id]?.[1] || "", stats: expectedStats(own) };
-      Object.assign(p, project(p, W)); p.lined = !!lines;
+      Object.assign(p, project(p, W)); p.lined = !!lines; if (!lines) { p.stat = PS[`${k}|${pos}`] ?? null; const e = early(p, EARLY); if (e) Object.assign(p, e); }      // until his game's lines are bought
       if (p.proj == null && pos !== "DEF" && !Object.keys(R).length && p.mfl > 0) { p.proj = p.mfl; p.basis = "mfl"; }      // early in the week, before rankings and lines
       // Players ranked for 8+ points with no line of any kind near kickoff, and not already listed out, scored about a fifth of that
       // (21 cases, 2023-26; 16 scored nothing). With one line, about a third (14 cases).
@@ -218,6 +227,7 @@ export class Model extends DurableObject {
     const f = this.get("feeds", {})["Player props"]; if (!bought && (this.age("oddsKey") > 20 * HOUR || (f && !f.ok && CK.KEY.test(f.note)))) await this.feed("Player props", () => this.loadProps(w, []));      // a dead key should show up days before it's needed, not an hour before
     await this.feed("This week's games", () => { const G = this.games(w), bad = CK.week(G, this.get("sal:" + w, {}), this.get("players", {}), this.now(), this.get("src:Schedule and betting lines")?.[1]); if (bad) throw new Error(bad); return "every team, price, line and kickoff checks out"; });
     if (w >= 16) await this.feed("Playoff opponent", () => this.loadFoe(w));
+    { const have = this.get("props:" + w, {}); if (this.age("statsTry") > 2 * HOUR && this.games(w).some((g) => g.kick > this.now() && !have[g.id])) { this.put("statsTry", 1); await this.feed("Projected stats", () => this.loadStats(w)); } }
     const P = this.build(w); await this.feed("Projections", () => { if (this.bad) throw new Error(this.bad); return `${P.filter((p) => p.proj > 0).length} players, none out of range`; });
     await this.alerts(w, P); await this.watch(w); await this.nudge(w, P); await this.settle(w - 1);
   }
@@ -265,7 +275,8 @@ export class Model extends DurableObject {
       await this.feed("Pick'em pool", () => this.loadPool()); const f = this.get("feeds", {})["Pick'em pool"], n = Object.keys(this.get("pool", {})[this.me]?.[w] || {}).length, sent = this.sql.exec("SELECT 1 FROM sent WHERE week=? AND kind='picks' AND ok=1 LIMIT 1", w).toArray().length;
       if (f?.ok && !sent && n < this.games(w).length && this.get("askedPicks") !== w) { if (await this.push({ title: n ? `Only ${n} of ${this.games(w).length} picks are in` : `Week ${w} picks aren't in yet`, body: "Your suggested picks are ready. Tap to review and send.", url: "/#picks" })) this.put("askedPicks", w); else ok = false; }
     }
-    if (w < 16 || this.foe(w)) {
+    if (this.get("noThu", false) && new Date(l.kick - 5 * HOUR).getUTCDay() === 4) await this.feed("Lineup check", () => `at ${at}: Thursday players are switched off, so nothing to change`);
+    else if (w < 16 || this.foe(w)) {
       const mine = this.get("mine:" + w, []), b = mine.length === 9 || l.until !== Infinity ? better(P, mine.length === 9 ? mine : [], this.now(), l.until) : null, odd = b && (b.v > 145 || b.v < 85);
       if (b?.worth && !odd) ok = !!(await this.push({ title: N.length ? "Lineup change to check" : "Better lineup ready", body: `${words(b)} ${N.length ? `Check Report first: ${N.slice(0, 2).join(", ")}.` : "Tap to review and send."}`, url: "/" })) && ok;
       await this.feed("Lineup check", () => { if (odd) throw new Error(`the best lineup came out at ${b.v.toFixed(1)}, which can't be right. No alert was sent`); if (!b) return `looked at ${at}, with no full lineup on MFL to compare`; return b.worth ? `at ${at}: ${words(b)}` : `at ${at}: no change worth making`; });
@@ -282,16 +293,18 @@ export class Model extends DurableObject {
 
   /* ---------- screens ---------- */
   /** Everything the phone asks for, already as text, so the front door stays far under its CPU limit. */
-  async call(name, arg) { if (!["state", "refresh", "submitLineup", "pickem", "submitPicks", "live", "report", "pushKey", "subscribe", "backup", "challenge", "saveChallenge"].includes(name)) throw new Error("Not found"); return JSON.stringify(await this[name](arg)); }
+  async call(name, arg) { if (!["state", "refresh", "submitLineup", "setThu", "pickem", "submitPicks", "live", "report", "pushKey", "subscribe", "backup", "challenge", "saveChallenge"].includes(name)) throw new Error("Not found"); return JSON.stringify(await this[name](arg)); }
   challenge() { return PO.view(this); }
   saveChallenge(b) { return PO.save(this, b); }
   backup() { const kv = {}; for (const r of this.sql.exec("SELECT k,v FROM kv WHERE k LIKE 'props:%' OR k LIKE 'rank:%' OR k LIKE 'mflp:%' OR k LIKE 'grade:%' OR k = 'games' OR k = 'po:saved'").toArray()) kv[r.k] = JSON.parse(r.v); return { season: this.env.MFL_YEAR, at: this.now(), projections: this.sql.exec("SELECT week,id,d,at FROM proj").toArray().map((r) => ({ week: r.week, id: r.id, at: r.at, ...JSON.parse(r.d) })), sent: this.sql.exec("SELECT * FROM sent").toArray(), runs: this.sql.exec("SELECT * FROM run ORDER BY at").toArray().map((r) => ({ week: r.week, at: r.at, ...JSON.parse(r.src) })), history: this.sql.exec("SELECT * FROM hist ORDER BY at").toArray().map((r) => [r.week, r.id, r.at, JSON.parse(r.d)]), frozen: this.sql.exec("SELECT * FROM frozen ORDER BY at").toArray().map((r) => ({ week: r.week, at: r.at, kind: r.kind, ...JSON.parse(r.d) })), feeds: this.get("feeds", {}), salaries: Object.fromEntries(this.sql.exec("SELECT k,v FROM kv WHERE k LIKE 'sal:%'").toArray().map((r) => [r.k.slice(4), JSON.parse(r.v)])), ...kv }; }
   state(seen) {
-    const stamp = [VERSION, this.week(), ...["now:", "mine:", "sal:"].map((k) => this.age(k + this.week())).map((a) => (a === Infinity ? 0 : this.now() - a)), this.get("subs", []).length, w16(this)].join("-"); if (seen && seen === stamp) return { version: VERSION, same: true, now: this.now() };
+    const stamp = [VERSION, this.week(), ...["now:", "mine:", "sal:"].map((k) => this.age(k + this.week())).map((a) => (a === Infinity ? 0 : this.now() - a)), this.get("subs", []).length, this.get("noThu", false), w16(this)].join("-"); if (seen && seen === stamp) return { version: VERSION, same: true, now: this.now() };
     const w = this.week(), P = this.get("now:" + w, []), mine = this.get("mine:" + w, []), now = this.now(), G = this.games(w), have = this.get("props:" + w, {}), can = propsDue(G, have, now, true);
-    return { version: VERSION, stamp, week: w, now, projAt: P.length ? now - this.age("now:" + w) : null, players: P.map(({ stats, note, ...p }) => ({ ...p, note, stats })), mine, swaps: mine.length ? this.swaps(P, mine) : [], foe: this.foe(w), games: G, feeds: this.get("feeds", {}), credits: this.get("credits"), propsReady: Object.keys(have).length, propsAt: Math.min(...G.filter((g) => g.kick > now && have[g.id]).map((g) => have[g.id].at)), propsCost: can.length * COST,
+    return { version: VERSION, stamp, week: w, now, projAt: P.length ? now - this.age("now:" + w) : null, players: P.map(({ stats, note, ...p }) => ({ ...p, note, stats })), mine, swaps: mine.length ? this.swaps(P, mine) : [], foe: this.foe(w), noThu: this.get("noThu", false), games: G, feeds: this.get("feeds", {}), credits: this.get("credits"), propsReady: Object.keys(have).length, propsAt: Math.min(...G.filter((g) => g.kick > now && have[g.id]).map((g) => have[g.id].at)), propsCost: can.length * COST,
       missing: ["MFL_APIKEY", "ODDS_KEY"].filter((k) => !this.env[k]), lastSent: this.sql.exec("SELECT at,d,ok,reply FROM sent WHERE week=? AND kind='lineup' ORDER BY at DESC LIMIT 1", w).toArray().filter((r) => now - r.at < 6 * HOUR && !JSON.parse(r.d).every((i) => mine.includes(i)))[0] || null, alerts: this.get("subs", []).length, mflPage: `${this.env.MFL_BASE}/${this.env.MFL_YEAR}/options?L=${this.env.MFL_LEAGUE}&O=02` };
   }
+  /** Joel's Thursday rule. Kept here, not on the phone, so alerts follow it too. */
+  setThu(on) { this.put("noThu", !!on); return this.state(); }
   async submitLineup(ids) {
     const w = this.week(); await this.feed("Your MFL lineup", () => this.loadMine(w));       // what MFL has right now, not three hours ago
     const P = this.get("now:" + w, []), by = new Map(P.map((p) => [p.id, p])), now = this.now(), mine = this.get("mine:" + w, []), T = ids.map((i) => by.get(i)), n = {}; if (mine.some((i) => !by.has(i))) throw new Error("Some of your starters have already played, and the app has no saved salary for them. Make changes on MFL's lineup page.");

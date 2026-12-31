@@ -15,13 +15,13 @@ async function api(path, body) {
 let tt; function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(tt); tt = setTimeout(() => t.classList.remove("show"), 4500); }
 function ask(title, html, yes) { $("#askT").textContent = title; $("#askB").innerHTML = html; $("#askY").textContent = yes; const d = $("#ask"); d.returnValue = "no"; d.showModal(); return new Promise((ok) => d.addEventListener("close", () => ok(d.returnValue === "yes"), { once: true })); }
 const save = () => { try { localStorage.setItem("w" + S.week, JSON.stringify(mem)); } catch { } };
-const load = () => { mem = { keep: [], drop: [], noThu: false }; try { mem = { ...mem, ...JSON.parse(localStorage.getItem("w" + S.week) || "{}") }; } catch { } };
+const load = () => { mem = { keep: [], drop: [] }; try { mem = { ...mem, ...JSON.parse(localStorage.getItem("w" + S.week) || "{}") }; } catch { } };
 const by = (id) => S.players.find((p) => p.id === id);
 
 /* ---------- lineup ---------- */
-const started = (p) => p.kick <= S.now;
+const isThu = (p) => when(p.kick).startsWith("Thu"), started = (p) => p.kick <= S.now;
 function solveAll() {
-  const fixed = S.mine.filter((i) => by(i) && started(by(i))), usable = (p) => fixed.includes(p.id) || (!started(p) && !p.out && !(mem.noThu && when(p.kick).startsWith("Thu") && !mem.keep.includes(p.id)));
+  const fixed = S.mine.filter((i) => by(i) && started(by(i))), usable = (p) => fixed.includes(p.id) || (!started(p) && !p.out && !(S.noThu && isThu(p) && !mem.keep.includes(p.id)));
   const pool = S.players.filter(usable).map((p) => (fixed.includes(p.id) && !(p.proj > 0) ? { ...p, proj: 0.01 } : p)), ok = new Set(pool.map((p) => p.id)), lock = [...new Set([...fixed, ...mem.keep.filter((i) => ok.has(i))])];
   const c = S.foe && setup(S.players, S.foe, S.now), ban = mem.drop.filter((i) => !lock.includes(i)); field = { pool, lock, ban }; LU = bestLineups(pool, { k: c ? 60 : 12, lock, ban, within: c ? 2.5 : 2 }); better = null;
   if (c && LU.length) {      // playoffs: near-equal lineups differ in how often they beat this opponent
@@ -45,6 +45,7 @@ function how(p) {
   if (p.basis === "mfl") return `<p class="why">MFL's own projection, until this week's expert rankings are out.</p>`;
   if (p.pos === "DEF") return `<h3>How ${f1(p.proj)} was built</h3><dl><dt>${p.opp} expected to score</dt><dd>${f1(p.oimp)}</dd></dl><p class="why">Defenses use only that number. The fewer points ${p.opp} should score, the higher this goes.</p>`;
   const L = propParts(p.pos, p.stats || {}), mix = { QB: "about two-thirds betting lines, one-third experts", RB: "almost all betting lines", WR: "about 85% betting lines, 15% experts", TE: "about 60% betting lines, 40% experts" }[p.pos];
+  if (p.basis?.startsWith("stat")) return `<h3>How ${f1(p.proj)} was built</h3><dl><dt>Projected stats (Sleeper)</dt><dd>${f1(p.stat)}</dd><dt>${p.rank ? `Expert rank ${p.pos}${Math.round(p.rank)} usually scores` : "Not ranked by the experts"}</dt><dd>${f1(p.second)}</dd><dt>${p.team} expected to score</dt><dd>${f1(p.imp)}</dd></dl><p class="why">A blend of all three. Once his betting lines are bought, they take over.${p.note ? ` Injury report: ${esc(p.note)}.` : ""}</p>`;
   const rows = L.map((x) => (x.v == null ? `<dt>${x.label}</dt><dd>${signed(x.pts)}</dd>` : `<dt>${x.v.toFixed(x.digits)} ${x.label}${x.typical ? " (typical, no line)" : ""}</dt><dd>${signed(x.pts)}</dd>`)).join("");
   const cut = p.noLine ? "No sportsbook has a line on him this close to kickoff. Players like that usually don't play, so his number is cut to a fifth." : L.length ? `Blend: ${mix}, plus a small nudge for how many points ${p.team} should score.` : p.lined ? "There aren't enough lines on him, so this is his expert rank with a nudge for his team's expected points." : "Betting lines aren't in yet. Until then this is his expert rank, with a nudge for his team's expected points.";
   return `<h3>How ${f1(p.proj)} was built</h3><dl>${rows}${L.length ? `<dt class="sum">Betting lines say</dt><dd class="sum">${f1(p.props)}</dd>` : ""}<dt>${p.rank ? `Expert rank ${p.pos}${Math.round(p.rank)} usually scores` : "Not ranked by the experts"}</dt><dd>${f1(p.second)}</dd><dt>${p.team} expected to score</dt><dd>${f1(p.imp)}</dd></dl><p class="why">${cut}${p.note ? ` Injury report: ${esc(p.note)}.` : ""}</p>`;
@@ -55,6 +56,13 @@ function impact(p) {
   const alt = bestLineups(pool, { k: 1, lock: inn ? lock : [...lock, p.id], ban: inn ? [...ban, p.id] : ban })[0]; if (!alt) return `<p class="why"><b>${inn ? "No lineup fits without him." : "He can't fit under the cap."}</b></p>`;
   const list = (a, b) => sorted(a.filter((i) => !b.includes(i))).map((q) => last(q)).join(", "), diff = top.v - alt.v, was = list(top.ids, alt.ids), now = list(alt.ids, top.ids), n = diff < 0.05 ? "less than 0.1" : diff.toFixed(1);
   return `<h3>${inn ? "Why he's in" : "Why he's not in"}</h3><p class="why">${inn ? `Without him, the best the app can do is <b>${n} fewer points</b>: ${esc(now)} for ${esc(was)}.` : `The best lineup with him scores <b>${n} fewer points</b>: ${esc(now)} for ${esc(was)}.`}${diff < 0.5 ? " That's close to a coin flip." : ""}</p>`;
+}
+/** The Thursday switch, with what it costs or gains this week. */
+function thursday() {
+  const open = S.players.filter((p) => isThu(p) && !started(p) && !p.out && p.proj > 0); if (!open.length || !LU.length) return ""; const { pool, lock, ban } = field, ids = open.map((p) => p.id), on = LU[0].ids.filter((i) => ids.includes(i));
+  let t = ""; if (S.noThu) { const all = bestLineups([...pool.filter((p) => !ids.includes(p.id)), ...open], { k: 1, lock, ban })[0], who = all ? all.ids.filter((i) => ids.includes(i)) : []; t = who.length ? `Off now. The best lineup with them scores ${(all.v - LU[0].v).toFixed(1)} more, with ${esc(sorted(who).map((p) => p.name).join(", "))}.` : "Off now, and it costs nothing: no Thursday player makes the best lineup."; }
+  else if (!on.length) t = "No Thursday player is in the best lineup right now."; else { const alt = bestLineups(pool.filter((p) => !ids.includes(p.id) || lock.includes(p.id)), { k: 1, lock, ban })[0]; if (alt) t = `${esc(sorted(on).map((p) => p.name).join(", "))} ${on.length > 1 ? "are" : "is"} in the best lineup. Without Thursday players it scores ${(LU[0].v - alt.v).toFixed(1)} less.`; }
+  return `<label class="sw"><input type="checkbox" data-thu ${S.noThu ? "checked" : ""}> Leave out Thursday players</label><p class="small dim">${t}</p>`;
 }
 const shown = (p) => (p.out && p.proj != null && !started(p) ? 0 : p.proj);      // someone who is out is worth nothing, whatever his old ranking says
 function player(p, pips) {
@@ -83,7 +91,7 @@ function vLineup() {
   <p class="small dim" style="margin-top:10px">This is the highest-scoring legal lineup under $60,000, out of every combination. Tap a player to see how his number was built and why he's in.</p>
   <button type="button" class="go wide" data-send style="margin-top:16px" ${onMfl ? "disabled" : ""}>${onMfl ? "MFL has this lineup" : "Send this lineup to MFL"}</button>
   <p class="small dim" style="margin-top:8px">${S.mine.length === 9 ? (onMfl ? "" : "MFL has a different lineup in now.") : S.mine.length ? `MFL shows ${S.mine.length} starters now.` : "MFL has no lineup from you this week."}</p>
-  <label class="sw"><input type="checkbox" data-thu ${mem.noThu ? "checked" : ""}> Leave out Thursday players</label>${mem.keep.length || mem.drop.length ? '<button type="button" class="quiet" data-clear>Clear my changes</button>' : ""}</section>`;
+  ${thursday()}${mem.keep.length || mem.drop.length ? '<button type="button" class="quiet" data-clear>Clear my changes</button>' : ""}</section>`;
   return h + pool();
 }
 const last = (p) => (p.pos === "DEF" ? p.team + " defense" : p.name.split(" ").slice(1).join(" ") || p.name);
@@ -181,7 +189,7 @@ document.addEventListener("click", async (ev) => {
   if ("sendpicks" in d) { if (!(await ask("Send picks to MFL?", `<p style="margin-top:8px">${PK.games.filter((g) => g.kick > PK.now).length} open games with these confidence points.</p>`, "Send picks"))) return; return work(b, "Sending", async () => { const r = await api("pickem", { picks }); if (r.ok) { PK = await api("pickem"); picks = odds = null; } toast(r.ok ? (r.confirmed ? "Sent. MFL shows these picks." : "MFL accepted them, but doesn't show them yet. Refresh to check.") : "MFL said no: " + r.reply); }); }
   if ("alerts" in d) return work(b, "Turning on", async () => { if ((await Notification.requestPermission()) !== "granted") throw new Error("Notifications are blocked. Allow them in your phone's settings."); const reg = await navigator.serviceWorker.ready, { key } = await api("push"), raw = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)); const s = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw })); await api("push", s.toJSON()); S = await api("state"); toast("Alerts are on. A test should arrive in a few seconds."); });
 });
-document.addEventListener("change", (e) => { if ("thu" in e.target.dataset) { mem.noThu = e.target.checked; ix = 0; save(); draw(); } });
+document.addEventListener("change", (e) => { if ("thu" in e.target.dataset) { const off = e.target.checked; e.target.disabled = true; api("thursday", { off }).then((s) => { S = s; ix = 0; toast(off ? "Thursday players are out. Alerts will follow that too." : "Thursday players are back in."); }).catch((x) => toast(x.message)).finally(draw); } });
 let ft; document.addEventListener("input", (e) => { if (!("find" in e.target.dataset)) return; find = e.target.value; clearTimeout(ft); ft = setTimeout(() => { draw(); const f = $("[data-find]"); f.focus(); f.setSelectionRange(find.length, find.length); }, 250); });
 /* Keep the lineup current while it's open: a kickoff locks players even if no new numbers came in. */
 async function sync() { if (document.hidden || !S || $("#ask").open || document.activeElement?.matches("[data-find]")) return; try { const n = await api("state?seen=" + encodeURIComponent(S.stamp)); const was = S.players.filter(started).length; if (n.same) S.now = n.now; else S = n; seen = Date.now(); if (tab === "lineup" && (!n.same || S.players.filter(started).length !== was)) draw(); } catch { } }

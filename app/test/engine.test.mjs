@@ -24,3 +24,8 @@ test("the arithmetic shown for betting lines adds up to the number used", async 
   const { propParts, propPoints } = await import("../web/engine.js"), S = [{ py: 251, pt: 1.7, ry: 22, td: 0.2 }, { py: 240, pt: 1.4 }, { ry: 72, cy: 22, rc: 3, td: 0.65 }, { ry: 40, td: 0.3 }, { cy: 61, rc: 5.1, td: 0.4 }, { cy: 33, td: 0.2 }];
   for (const pos of ["QB", "RB", "WR", "TE"]) for (const s of S) { const t = propPoints(pos, s), P = propParts(pos, s); if (t == null) assert.equal(P.length, 0); else assert.ok(Math.abs(P.reduce((a, x) => a + x.pts, 0) - t) < 1e-9, pos); }
 });
+test("early-week blend is used only before lines, and falls back cleanly", async () => {
+  const { early, statPoints } = await import("../web/engine.js"), E = (await import("../web/early.js")).default, p = { pos: "RB", imp: 24, stat: 15, second: 14, props: null };
+  assert.ok(Math.abs(statPoints("TE", { rec: 5, rec_yd: 60, rec_td: 0.5 }) - 11) < 1e-9); assert.ok(Math.abs(statPoints("RB", { rush_yd: 80, rush_td: 0.6, rec: 3, rec_yd: 20, fum_lost: 0.1 }) - 13.9) < 1e-9);
+  const e = early(p, E); assert.equal(e.basis, "stat+second+di"); assert.ok(e.proj > 13 && e.proj < 17); for (const q of [{ ...p, props: 14 }, { ...p, stat: null }, { ...p, pos: "DEF" }, { ...p, imp: null }]) assert.equal(early(q, E), null);
+});

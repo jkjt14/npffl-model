@@ -41,6 +41,7 @@ export default {
         case "GET /api/state": return json(await model.call("state", url.searchParams.get("seen")));
         case "POST /api/refresh": return json(await model.call("refresh", !!body.props));
         case "POST /api/lineup": return json(await model.call("submitLineup", (body.ids || []).map(String)));
+        case "POST /api/thursday": return json(await model.call("setThu", !!body.off));
         case "GET /api/pickem": return json(await model.call("pickem"));
         case "POST /api/pickem": return json(await model.call("submitPicks", body.picks || {}));
         case "GET /api/challenge": return json(await model.call("challenge"));

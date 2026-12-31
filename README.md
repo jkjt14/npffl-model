@@ -35,6 +35,9 @@ Other teams' players and picks are discarded on the server until their game kick
 ## New season
 In `wrangler.jsonc` set `MFL_YEAR`, `MFL_LEAGUE`, `MFL_BASE` and `SEASON_START` (the Tuesday before week 1).
 
+## Before the lines are in
+Until a game's player lines are bought, its players use a blend of Sleeper's projected stats, expert rank and Vegas (`app/web/early.js`). If Sleeper is down they fall back to rank and Vegas. Lines replace all of it.
+
 ## Alerts
 `app/worker/nudge.js` takes one look per game day: about 55 minutes before Thursday and Saturday games (only players who lock that day count) and at 12:35 pm on Sunday. It speaks up only when the best lineup beats the one on MFL by half a point, and reminds once if picks aren't in before the week's first game. It never sends a lineup.
 
