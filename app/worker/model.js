@@ -6,7 +6,7 @@ import SEED from "./seed.js";
 import { newKeys, send } from "./push.js";
 import * as PO from "./challenge.js";
 import * as CK from "./checks.js";
-import EARLY from "../web/early.js"; import { bracket, usual } from "../web/h2h.js"; import { habits, usesSolver } from "../web/habits.js"; import { better, look, words } from "./nudge.js";
+import EARLY from "../web/early.js"; import { bracket, chance as odds, setup, usual } from "../web/h2h.js"; import { habits, usesSolver } from "../web/habits.js"; import { better, look, sinceSent, words } from "./nudge.js";
 
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR, POS = { QB: "QB", RB: "RB", WR: "WR", TE: "TE", Def: "DEF", DEF: "DEF" };
 const PROPS = "player_pass_yds,player_pass_tds,player_rush_yds,player_receptions,player_reception_yds,player_anytime_td", COST = 6, KEEP = 30;
@@ -14,7 +14,7 @@ const list = (x) => (x == null ? [] : Array.isArray(x) ? x : [x]), num = (x) => 
 const ET = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short" });
 const et = (t) => { const o = Object.fromEntries(ET.formatToParts(new Date(t)).map((p) => [p.type, p.value])); return { date: `${o.year}-${o.month}-${o.day}`, hour: Number(o.hour), day: o.weekday, min: Number(o.hour) * 60 + Number(o.minute) }; };
 function etToUtc(date, time) { const g = Date.parse(`${date}T${time}:00Z`); for (const h of [5, 4]) { const t = g + h * HOUR, e = et(t); if (e.date === date && e.min === Number(time.slice(0, 2)) * 60 + Number(time.slice(3))) return t; } return g + 5 * HOUR; }
-const w16 = (m) => (m.week() < 16 ? "" : m.now() - m.age("live:" + m.week()) || 0);
+const w16 = (m) => m.now() - m.age("live:" + m.week()) || 0;
 const ROW = (p) => ({ n: p.name, pos: p.pos, t: p.team, sal: p.sal, proj: p.out ? 0 : p.proj, fp: p.fp, mfl: p.mfl, basis: p.basis, props: p.props, second: p.second, out: p.out, rank: p.rank, imp: p.imp, oimp: p.oimp, inj: p.inj, stat: p.stat ?? undefined });
 const status = (s) => { s = String(s || "").trim().toUpperCase(); if (!s) return ""; if (s[0] === "Q") return "Q"; if (/^(PROB|ACTIVE|FULL|HEALTHY|CLEARED|NONE)/.test(s)) return ""; if (s[0] === "D") return "D"; if (s.startsWith("IR")) return "IR"; if (s.startsWith("SUS")) return "SUS"; return "O"; };
 const ml = (v) => { v = Number(v); return v ? (v < 0 ? -v / (-v + 100) : 100 / (v + 100)) : null; };
@@ -62,8 +62,9 @@ export class Model extends DurableObject {
 
   /* ---------- sign-in throttle ---------- */
   /** Counts the try before the passcode is checked, so a burst of parallel guesses can't slip through. */
-  mayTry() { const t = this.get("tries", []).filter((x) => x > Date.now() - 15 * MIN); if (t.length >= 10) return false; this.put("tries", [...t, Date.now()]); return true; }
-  signedIn() { this.put("tries", []); }
+  /** Ten tries per connection, so a stranger's wrong guesses can't lock Joel out, and 50 in all, so many connections can't guess freely. */
+  mayTry(ip = "") { const t = this.get("tries", []).filter((x) => Array.isArray(x) && x[0] > Date.now() - 15 * MIN); if (t.length >= 50 || t.filter((x) => x[1] === ip).length >= 10) return false; this.put("tries", [...t, [Date.now(), ip]]); return true; }
+  signedIn(ip = "") { this.put("tries", this.get("tries", []).filter((x) => x[1] !== ip)); }
 
   /* ---------- outside world. Keys are added here and never appear in errors, logs or replies. ---------- */
   async get_(url, what, headers = {}) {
@@ -237,7 +238,7 @@ export class Model extends DurableObject {
     let bought = false; if (props) { const due = propsDue(this.games(w), this.get("props:" + w, {}), this.now(), props === "force"); if (due.length) { bought = true; this.put("propsTry", this.now()); await this.feed("Player props", () => this.loadProps(w, due)); } }
     const f = this.get("feeds", {})["Player props"]; if (!bought && (this.age("oddsKey") > 20 * HOUR || (f && !f.ok && CK.KEY.test(f.note)))) await this.feed("Player props", () => this.loadProps(w, []));      // a dead key should show up days before it's needed, not an hour before
     await this.feed("This week's games", () => { const G = this.games(w), bad = CK.week(G, this.get("sal:" + w, {}), this.get("players", {}), this.now(), this.get("src:Schedule and betting lines")?.[1]); if (bad) throw new Error(bad); return "every team, price, line and kickoff checks out"; });
-    if (w >= 16) await this.feed("Playoff opponent", () => this.loadFoe(w));
+    if (w >= 16) await this.feed("Playoff opponent", () => this.loadFoe(w)); else if (this.games(w).some((g) => g.kick <= this.now())) await this.live();
     { const have = this.get("props:" + w, {}); if (this.age("statsTry") > 2 * HOUR && this.games(w).some((g) => g.kick > this.now() && !have[g.id])) { this.put("statsTry", 1); await this.feed("Projected stats", () => this.loadStats(w)); } }
     const P = this.build(w); await this.feed("Projections", () => { if (this.bad) throw new Error(this.bad); return `${P.filter((p) => p.proj > 0).length} players, none out of range`; });
     await this.alerts(w, P); await this.watch(w); await this.nudge(w, P);
@@ -267,7 +268,7 @@ export class Model extends DurableObject {
   /** Best legal swap for each starter who looks out, keeping everyone else. */
   swaps(P, mine) {
     const now = this.now(), by = new Map(P.map((p) => [p.id, p])), bad = mine.map((i) => by.get(i)).filter((p) => p && p.kick > now && (p.out || p.noLine)); if (!bad.length) return [];
-    const badIds = new Set(bad.map((p) => p.id)), keep = mine.filter((i) => by.has(i) && !badIds.has(i)), open = P.filter((p) => keep.includes(p.id) || (p.kick > now && !p.out && !p.noLine)).map((p) => (keep.includes(p.id) && !(p.proj > 0) ? { ...p, proj: 0.01 } : p)), L = bestLineups(open, { k: 1, lock: keep })[0];
+    const badIds = new Set(bad.map((p) => p.id)), keep = mine.filter((i) => by.has(i) && !badIds.has(i)), no = this.prefs().drop, open = P.filter((p) => keep.includes(p.id) || (p.kick > now && !p.out && !p.noLine && !no.includes(p.id))).map((p) => (keep.includes(p.id) && !(p.proj > 0) ? { ...p, proj: 0.01 } : p)), L = bestLineups(open, { k: 1, lock: keep })[0];
     const add = L ? L.ids.filter((i) => !keep.includes(i)).map((i) => by.get(i)) : [];
     return bad.map((p) => { const j = add.findIndex((q) => q.pos === p.pos), q = add.splice(j < 0 ? 0 : j, 1)[0]; return { out: p.id, name: p.name, why: p.out ? `is ${({ O: "out", D: "doubtful", IR: "on injured reserve", SUS: "suspended", PP: "in a postponed game" })[p.inj]}` : "has no betting line, so check the news", in: q?.id, inName: q?.name, inProj: q?.proj }; });
   }
@@ -294,9 +295,9 @@ export class Model extends DurableObject {
     }
     if (this.get("noThu", false) && new Date(l.kick - 5 * HOUR).getUTCDay() === 4) await this.feed("Lineup check", () => `at ${at}: Thursday players are switched off, so nothing to change`);
     else if (w < 16 || this.foe(w)) {
-      const mine = this.get("mine:" + w, []), b = mine.length === 9 || l.until !== Infinity ? better(P, mine.length === 9 ? mine : [], this.now(), l.until) : null, odd = b && (b.v > 145 || b.v < 85);
+      const mine = this.get("mine:" + w, []), pf = this.prefs(), sent = this.sql.exec("SELECT d FROM frozen WHERE week=? AND kind='lineup' ORDER BY at DESC LIMIT 1", w).toArray()[0], sd = sent && JSON.parse(sent.d), then = sd && mine.length === 9 && mine.every((i) => sd.sent.includes(i)) ? sd.players : null, b = mine.length === 9 || l.until !== Infinity ? sinceSent(better(P, mine.length === 9 ? mine : [], this.now(), l.until, pf), P, mine, this.now(), l.until, pf, then) : null, odd = b && (b.v > 145 || b.v < 85);
       if (b?.worth && !odd) ok = !!(await this.push({ title: N.length ? "Lineup change to check" : "Better lineup ready", body: `${words(b)} ${N.length ? `Check Report first: ${N.slice(0, 2).join(", ")}.` : "Tap to review and send."}`, url: "/" })) && ok;
-      await this.feed("Lineup check", () => { if (odd) throw new Error(`the best lineup came out at ${b.v.toFixed(1)}, which can't be right. No alert was sent`); if (!b) return `looked at ${at}, with no full lineup on MFL to compare`; return b.worth ? `at ${at}: ${words(b)}` : `at ${at}: no change worth making`; });
+      await this.feed("Lineup check", () => { if (odd) throw new Error(`the best lineup came out at ${b.v.toFixed(1)}, which can't be right. No alert was sent`); if (!b) return `looked at ${at}, with no full lineup on MFL to compare`; return b.worth ? `at ${at}: ${words(b)}` : b.chosen ? `at ${at}: nothing has changed enough since you sent your lineup` : `at ${at}: no change worth making`; });
     }
     if (ok) this.put("looked", l.day);      // a lost alert is tried again in five minutes
   }
@@ -310,16 +311,20 @@ export class Model extends DurableObject {
 
   /* ---------- screens ---------- */
   /** Everything the phone asks for, already as text, so the front door stays far under its CPU limit. */
-  async call(name, arg) { if (!["state", "refresh", "submitLineup", "setThu", "pickem", "submitPicks", "live", "report", "pushKey", "subscribe", "backup", "challenge", "saveChallenge"].includes(name)) throw new Error("Not found"); return JSON.stringify(await this[name](arg)); }
+  async call(name, arg) { if (!["state", "refresh", "submitLineup", "setThu", "setPrefs", "pickem", "submitPicks", "live", "report", "pushKey", "subscribe", "backup", "challenge", "saveChallenge"].includes(name)) throw new Error("Not found"); if (name === "state" && this.games(this.week()).some((g) => g.kick <= this.now() && this.now() < g.kick + 4.5 * HOUR) && this.age("live:" + this.week()) > 110000) await this.live(); return JSON.stringify(await this[name](arg)); }
   challenge() { return PO.view(this); }
   saveChallenge(b) { return PO.save(this, b); }
   backup() { const kv = {}; for (const r of this.sql.exec("SELECT k,v FROM kv WHERE k LIKE 'props:%' OR k LIKE 'rank:%' OR k LIKE 'mflp:%' OR k LIKE 'grade:%' OR k LIKE 'stats:%' OR k LIKE 'lineups:%' OR k LIKE 'scores:%' OR k = 'pool' OR k = 'names' OR k = 'players' OR k = 'games' OR k = 'po:saved'").toArray()) kv[r.k] = JSON.parse(r.v); return { season: this.env.MFL_YEAR, at: this.now(), projections: this.sql.exec("SELECT week,id,d,at FROM proj").toArray().map((r) => ({ week: r.week, id: r.id, at: r.at, ...JSON.parse(r.d) })), sent: this.sql.exec("SELECT * FROM sent").toArray(), runs: this.sql.exec("SELECT * FROM run ORDER BY at").toArray().map((r) => ({ week: r.week, at: r.at, ...JSON.parse(r.src) })), history: this.sql.exec("SELECT * FROM hist ORDER BY at").toArray().map((r) => [r.week, r.id, r.at, JSON.parse(r.d)]), frozen: this.sql.exec("SELECT * FROM frozen ORDER BY at").toArray().map((r) => ({ week: r.week, at: r.at, kind: r.kind, ...JSON.parse(r.d) })), feeds: this.get("feeds", {}), salaries: Object.fromEntries(this.sql.exec("SELECT k,v FROM kv WHERE k LIKE 'sal:%'").toArray().map((r) => [r.k.slice(4), JSON.parse(r.v)])), ...kv }; }
   state(seen) {
     const stamp = [VERSION, this.week(), ...["now:", "mine:", "sal:"].map((k) => this.age(k + this.week())).map((a) => (a === Infinity ? 0 : this.now() - a)), this.get("subs", []).length, this.get("noThu", false), w16(this)].join("-"); if (seen && seen === stamp) return { version: VERSION, same: true, now: this.now() };
     const w = this.week(), P = this.get("now:" + w, []), mine = this.get("mine:" + w, []), now = this.now(), G = this.games(w), have = this.get("props:" + w, {}), can = propsDue(G, have, now, true);
-    return { version: VERSION, stamp, week: w, now, projAt: P.length ? now - this.age("now:" + w) : null, players: P.map(({ stats, note, ...p }) => ({ ...p, note, stats })), mine, swaps: mine.length ? this.swaps(P, mine) : [], foe: this.foe(w), noThu: this.get("noThu", false), mineFrom: this.get("mineFrom:" + w, ""), games: G, feeds: this.get("feeds", {}), credits: this.get("credits"), propsReady: Object.keys(have).length, propsAt: Math.min(...G.filter((g) => g.kick > now && have[g.id]).map((g) => have[g.id].at)), propsCost: can.length * COST,
+    return { version: VERSION, stamp, week: w, now, projAt: P.length ? now - this.age("now:" + w) : null, players: P.map(({ stats, note, ...p }) => ({ ...p, note, stats })), mine, swaps: mine.length ? this.swaps(P, mine) : [], foe: this.foe(w), points: Object.fromEntries((this.get("live:" + w)?.T?.[this.me]?.players || []).filter((p) => p.started).map((p) => [p.id, [p.pts, p.left]])), prefs: this.get("prefs:" + w), noThu: this.get("noThu", false), mineFrom: this.get("mineFrom:" + w, ""), games: G, feeds: this.get("feeds", {}), credits: this.get("credits"), propsReady: Object.keys(have).length, propsAt: Math.min(...G.filter((g) => g.kick > now && have[g.id]).map((g) => have[g.id].at)), propsCost: can.length * COST,
       missing: ["MFL_APIKEY", "ODDS_KEY"].filter((k) => !this.env[k]), lastSent: this.sql.exec("SELECT at,d,ok,reply FROM sent WHERE week=? AND kind='lineup' ORDER BY at DESC LIMIT 1", w).toArray().filter((r) => now - r.at < 6 * HOUR && !JSON.parse(r.d).every((i) => mine.includes(i)))[0] || null, alerts: this.get("subs", []).length, mflPage: `${this.env.MFL_BASE}/${this.env.MFL_YEAR}/options?L=${this.env.MFL_LEAGUE}&O=02` };
   }
+  /** Keep and Drop choices for this week, saved here so alerts respect them. */
+  setPrefs({ week, keep = [], drop = [] }) { const ids = (a) => [...new Set((Array.isArray(a) ? a : []).map(String))].slice(0, 200); if (Number(week) === this.week()) this.put("prefs:" + this.week(), { keep: ids(keep), drop: ids(drop) }); return { ok: true }; }
+  /** Players he chose to keep or drop this week. Alerts and swap ideas follow them too. */
+  prefs() { return { keep: [], drop: [], ...this.get("prefs:" + this.week(), {}) }; }
   /** Joel's Thursday rule. Kept here, not on the phone, so alerts follow it too. */
   setThu(on) { this.put("noThu", !!on); return this.state(); }
   async submitLineup(ids) {
@@ -383,8 +388,10 @@ export class Model extends DurableObject {
     const S = this.get("sal:" + w, {}), left = [...P.values()].filter((p) => p.kick > now && !p.out);
     const L = this.get("live:" + w, { T: {}, pairs: [] }), teams = Object.values(L.T).map((t) => { let m = t.score, v = 0, open = 0; for (const p of t.players) { const pr = p.proj ?? 4; if (p.left > 0) { m += pr * p.left; v += playerSD(p.pos, pr) ** 2 * p.left; } if (!p.started) open++; } const hid = t.id === this.me ? Math.max(0, t.toPlay - open) : t.toPlay; let guess = null, combos = null; if (t.id !== this.me && hid) { const g = guessHidden(left, t.players.map((p) => ({ pos: p.pos, team: p.team, sal: S[p.id] })), hid, this.habits(t.id, w)); if (g) { m += g.exp; v += g.sd2; combos = g.combos; guess = g.players.map((x) => ({ name: P.get(x.id).name, pos: P.get(x.id).pos, proj: P.get(x.id).proj, p: x.p })); } else { m += hid * 11; v += hid * 49; } } else { m += hid * 11; v += hid * 49; }
       return { ...t, hid, exp: m, sd: Math.sqrt(v), guess, combos }; });
-    const by = Object.fromEntries(teams.map((t) => [t.id, t])), pr = L.pairs.find((p) => p.includes(this.me)), opp = pr && by[pr.find((x) => x !== this.me)], me = by[this.me], beat = (e, v) => { const s = Math.hypot(me.sd, Math.sqrt(Math.max(0, v))); return s > 0.01 ? normCdf((me.exp - e) / s) : me.exp > e ? 1 : 0; };
+    const by = Object.fromEntries(teams.map((t) => [t.id, t])), foe = this.foe(w), pr = L.pairs.find((p) => p.includes(this.me)), opp = foe ? by[foe.id] : pr && by[pr.find((x) => x !== this.me)], me = by[this.me], beat = (e, v) => { const s = Math.hypot(me.sd, Math.sqrt(Math.max(0, v))); return s > 0.01 ? normCdf((me.exp - e) / s) : me.exp > e ? 1 : 0; };
     let chance = null; if (opp && me) { if (opp.combos) { const g0 = opp.combos.reduce((a, c) => a + c[0], 0), ge = opp.combos.reduce((a, c) => a + c[0] * c[1], 0) / g0, gv = opp.combos.reduce((a, c) => a + c[0] * (c[2] + c[1] * c[1]), 0) / g0 - ge * ge, e = opp.exp - ge, v = Math.max(0, opp.sd ** 2 - gv); chance = opp.combos.reduce((a, [p, x, y]) => a + p * beat(e + x, v + y), 0) / g0; } else chance = beat(opp.exp, opp.sd ** 2); }
+    // In the playoffs, use the same estimate the Lineup screen uses, for the lineup he really has in.
+    const on = me?.players.length === 9 ? me.players.map((p) => p.id) : this.get("mine:" + w, []); if (foe && opp && me && on.length === 9 && on.every((i) => P.has(i))) { const c = setup([...P.values()], foe, now); if (c) { const r = odds(on, c); chance = r.win; opp.exp = c.mean; me.exp = r.mean; } }
     return { week: w, now, me: this.me, opponent: opp?.id || null, chance, teams: teams.map(({ combos, ...t }) => t).sort((a, b) => b.exp - a.exp), pairs: L.pairs, feed: this.get("feeds", {})["Live scoring"] };
   }
 

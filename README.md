@@ -39,7 +39,7 @@ In `wrangler.jsonc` set `MFL_YEAR`, `MFL_LEAGUE`, `MFL_BASE` and `SEASON_START` 
 Until a game's player lines are bought, its players use a blend of Sleeper's projected stats, expert rank and Vegas (`app/web/early.js`). If Sleeper is down they fall back to rank and Vegas. Lines replace all of it.
 
 ## What is saved
-Salaries, player lines, rankings, projected stats, injuries and game lines behind every projection, each with its time; every lineup and pick sent; and, once a week is over, every team's lineup and every player's real score back to week 1. All of it is in the backup download under Report. It lives only in Cloudflare until downloaded.
+Salaries, player lines, rankings, projected stats, injuries and game lines behind every projection, each with its time; every lineup and pick sent; and, once a week is over, every team's lineup and every player's real score back to week 1. All of it is in the backup download under Report. It lives in Cloudflare, and the phone keeps a copy that updates about once a day when the app is opened.
 
 ## Alerts
 `app/worker/nudge.js` takes one look per game day: about 55 minutes before Thursday and Saturday games (only players who lock that day count) and at 12:35 pm on Sunday. It speaks up only when the best lineup beats the one on MFL by half a point, and reminds once if picks aren't in before the week's first game. It never sends a lineup.

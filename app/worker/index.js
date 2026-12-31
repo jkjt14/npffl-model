@@ -25,10 +25,11 @@ export default {
     const page = (msg, status) => new Response(loginPage(msg, !!env.APP_PASSCODE), { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...HEAD } });
     if (!env.APP_PASSCODE) return page("", 503);
     if (p === "/login" && req.method === "POST") {
-      if (!(await model.mayTry())) return page("Too many tries. Wait 15 minutes, then try again.", 429);
+      const raw = req.headers.get("cf-connecting-ip") || "", ip = raw.includes(":") ? raw.split(":").slice(0, 4).join(":") : raw;      // one IPv6 home or phone owns the whole first half
+      if (!(await model.mayTry(ip))) return page("Too many tries. Wait 15 minutes, then try again.", 429);
       const f = await req.formData().catch(() => null);
       if (!f || !(await same(String(f.get("passcode") || ""), env.APP_PASSCODE))) return page("That passcode didn't match.", 401);
-      await model.signedIn();
+      await model.signedIn(ip);
       const exp = String(Date.now() + YEAR * 1000), sig = b64(await crypto.subtle.sign("HMAC", await key(env), enc.encode(exp)));
       return new Response(null, { status: 303, headers: { location: "/", "set-cookie": `npffl=${exp}.${sig}; Path=/; Max-Age=${YEAR}; HttpOnly; Secure; SameSite=Strict`, ...HEAD } });
     }
@@ -42,6 +43,7 @@ export default {
         case "POST /api/refresh": return json(await model.call("refresh", !!body.props));
         case "POST /api/lineup": return json(await model.call("submitLineup", (body.ids || []).map(String)));
         case "POST /api/thursday": return json(await model.call("setThu", !!body.off));
+        case "POST /api/prefs": return json(await model.call("setPrefs", body));
         case "GET /api/pickem": return json(await model.call("pickem"));
         case "POST /api/pickem": return json(await model.call("submitPicks", body.picks || {}));
         case "GET /api/challenge": return json(await model.call("challenge"));
