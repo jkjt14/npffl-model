@@ -15,7 +15,7 @@ const ET = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour
 const et = (t) => { const o = Object.fromEntries(ET.formatToParts(new Date(t)).map((p) => [p.type, p.value])); return { date: `${o.year}-${o.month}-${o.day}`, hour: Number(o.hour), day: o.weekday, min: Number(o.hour) * 60 + Number(o.minute) }; };
 function etToUtc(date, time) { const g = Date.parse(`${date}T${time}:00Z`); for (const h of [5, 4]) { const t = g + h * HOUR, e = et(t); if (e.date === date && e.min === Number(time.slice(0, 2)) * 60 + Number(time.slice(3))) return t; } return g + 5 * HOUR; }
 const w16 = (m) => (m.week() < 16 ? "" : m.now() - m.age("live:" + m.week()) || 0);
-const ROW = (p) => ({ n: p.name, pos: p.pos, t: p.team, sal: p.sal, proj: p.out ? 0 : p.proj, fp: p.fp, mfl: p.mfl, basis: p.basis, props: p.props, second: p.second, out: p.out, rank: p.rank, imp: p.imp, oimp: p.oimp, inj: p.inj });
+const ROW = (p) => ({ n: p.name, pos: p.pos, t: p.team, sal: p.sal, proj: p.out ? 0 : p.proj, fp: p.fp, mfl: p.mfl, basis: p.basis, props: p.props, second: p.second, out: p.out, rank: p.rank, imp: p.imp, oimp: p.oimp, inj: p.inj, stat: p.stat ?? undefined });
 const status = (s) => { s = String(s || "").trim().toUpperCase(); if (!s) return ""; if (s[0] === "Q") return "Q"; if (/^(PROB|ACTIVE|FULL|HEALTHY|CLEARED|NONE)/.test(s)) return ""; if (s[0] === "D") return "D"; if (s.startsWith("IR")) return "IR"; if (s.startsWith("SUS")) return "SUS"; return "O"; };
 const ml = (v) => { v = Number(v); return v ? (v < 0 ? -v / (-v + 100) : 100 / (v + 100)) : null; };
 function csv(text, keep) {
@@ -222,10 +222,11 @@ export class Model extends DurableObject {
 
   /* ---------- schedule ---------- */
   async tick() {
-    if (this.busy) return this.busy; const w = this.week(); if (w > 18) return (this.busy = (this.get("grade:18") || this.age("try18") < 3 * HOUR ? Promise.resolve() : (this.put("try18", 1), this.settle(18))).then(() => PO.tick(this)).finally(() => (this.busy = null)));
+    if (this.busy) return this.busy; const w = this.week(); if (w > 18) return (this.busy = (this.get("grade:18") || this.age("try18") < 3 * HOUR ? Promise.resolve() : (this.put("try18", 1), this.settle(18))).then(() => PO.tick(this)).then(() => this.saveSeason(w)).finally(() => (this.busy = null)));
     this.busy = (async () => {
       const now = this.now(), next = this.games(w).find((g) => g.kick > now), near = next && next.kick - now < 2.5 * HOUR, every = near ? 10 * MIN : 3 * HOUR, due = next ? propsDue(this.games(w), this.get("props:" + w, {}), now) : [];
       const retry = this.get("propsTry", 0); if (this.age("tick") >= every - MIN || (this.look(w) && this.age("tick") > 4 * MIN) || (due.length && now - retry > 9 * MIN)) { this.put("tick", 1); await this.pull(w, "due"); }
+      await this.saveSeason(w);
     })().finally(() => (this.busy = null)); return this.busy;
   }
   async refresh(props) { const w = this.week(); while (this.busy) await this.busy; this.busy = (w > 18 ? PO.pull(this, props) : this.pull(w, props ? "force" : "")).finally(() => (this.busy = null)); await this.busy; return this.state(); }
@@ -239,7 +240,7 @@ export class Model extends DurableObject {
     if (w >= 16) await this.feed("Playoff opponent", () => this.loadFoe(w));
     { const have = this.get("props:" + w, {}); if (this.age("statsTry") > 2 * HOUR && this.games(w).some((g) => g.kick > this.now() && !have[g.id])) { this.put("statsTry", 1); await this.feed("Projected stats", () => this.loadStats(w)); } }
     const P = this.build(w); await this.feed("Projections", () => { if (this.bad) throw new Error(this.bad); return `${P.filter((p) => p.proj > 0).length} players, none out of range`; });
-    await this.alerts(w, P); await this.watch(w); await this.nudge(w, P); await this.settle(w - 1);
+    await this.alerts(w, P); await this.watch(w); await this.nudge(w, P);
   }
 
   /* ---------- playoff opponent ---------- */
@@ -306,7 +307,7 @@ export class Model extends DurableObject {
   async call(name, arg) { if (!["state", "refresh", "submitLineup", "setThu", "pickem", "submitPicks", "live", "report", "pushKey", "subscribe", "backup", "challenge", "saveChallenge"].includes(name)) throw new Error("Not found"); return JSON.stringify(await this[name](arg)); }
   challenge() { return PO.view(this); }
   saveChallenge(b) { return PO.save(this, b); }
-  backup() { const kv = {}; for (const r of this.sql.exec("SELECT k,v FROM kv WHERE k LIKE 'props:%' OR k LIKE 'rank:%' OR k LIKE 'mflp:%' OR k LIKE 'grade:%' OR k = 'games' OR k = 'po:saved'").toArray()) kv[r.k] = JSON.parse(r.v); return { season: this.env.MFL_YEAR, at: this.now(), projections: this.sql.exec("SELECT week,id,d,at FROM proj").toArray().map((r) => ({ week: r.week, id: r.id, at: r.at, ...JSON.parse(r.d) })), sent: this.sql.exec("SELECT * FROM sent").toArray(), runs: this.sql.exec("SELECT * FROM run ORDER BY at").toArray().map((r) => ({ week: r.week, at: r.at, ...JSON.parse(r.src) })), history: this.sql.exec("SELECT * FROM hist ORDER BY at").toArray().map((r) => [r.week, r.id, r.at, JSON.parse(r.d)]), frozen: this.sql.exec("SELECT * FROM frozen ORDER BY at").toArray().map((r) => ({ week: r.week, at: r.at, kind: r.kind, ...JSON.parse(r.d) })), feeds: this.get("feeds", {}), salaries: Object.fromEntries(this.sql.exec("SELECT k,v FROM kv WHERE k LIKE 'sal:%'").toArray().map((r) => [r.k.slice(4), JSON.parse(r.v)])), ...kv }; }
+  backup() { const kv = {}; for (const r of this.sql.exec("SELECT k,v FROM kv WHERE k LIKE 'props:%' OR k LIKE 'rank:%' OR k LIKE 'mflp:%' OR k LIKE 'grade:%' OR k LIKE 'stats:%' OR k LIKE 'lineups:%' OR k LIKE 'scores:%' OR k = 'pool' OR k = 'names' OR k = 'players' OR k = 'games' OR k = 'po:saved'").toArray()) kv[r.k] = JSON.parse(r.v); return { season: this.env.MFL_YEAR, at: this.now(), projections: this.sql.exec("SELECT week,id,d,at FROM proj").toArray().map((r) => ({ week: r.week, id: r.id, at: r.at, ...JSON.parse(r.d) })), sent: this.sql.exec("SELECT * FROM sent").toArray(), runs: this.sql.exec("SELECT * FROM run ORDER BY at").toArray().map((r) => ({ week: r.week, at: r.at, ...JSON.parse(r.src) })), history: this.sql.exec("SELECT * FROM hist ORDER BY at").toArray().map((r) => [r.week, r.id, r.at, JSON.parse(r.d)]), frozen: this.sql.exec("SELECT * FROM frozen ORDER BY at").toArray().map((r) => ({ week: r.week, at: r.at, kind: r.kind, ...JSON.parse(r.d) })), feeds: this.get("feeds", {}), salaries: Object.fromEntries(this.sql.exec("SELECT k,v FROM kv WHERE k LIKE 'sal:%'").toArray().map((r) => [r.k.slice(4), JSON.parse(r.v)])), ...kv }; }
   state(seen) {
     const stamp = [VERSION, this.week(), ...["now:", "mine:", "sal:"].map((k) => this.age(k + this.week())).map((a) => (a === Infinity ? 0 : this.now() - a)), this.get("subs", []).length, this.get("noThu", false), w16(this)].join("-"); if (seen && seen === stamp) return { version: VERSION, same: true, now: this.now() };
     const w = this.week(), P = this.get("now:" + w, []), mine = this.get("mine:" + w, []), now = this.now(), G = this.games(w), have = this.get("props:" + w, {}), can = propsDue(G, have, now, true);
@@ -397,6 +398,17 @@ export class Model extends DurableObject {
       const ls = this.sql.exec("SELECT at,d FROM frozen WHERE week=? AND kind='lineup' ORDER BY at DESC LIMIT 1", w).toArray()[0], lp = ls && JSON.parse(ls.d), sum = (f) => lp.sent.reduce((a, i) => a + (f(i) || 0), 0), pj = lp && new Map(lp.players.map((p) => [p.id, p.proj]));
       this.put("grade:" + w, { week: w, src: out, frozenAt: fz?.at ?? null, sent: lp ? { at: ls.at, proj: sum((i) => pj.get(i)), act: sum((i) => A[i]) } : null, you: sc.find((x) => x[0] === this.me)?.[1] ?? null, league: sc.length ? sc.reduce((a, x) => a + x[1], 0) / sc.length : null, high: sc.length ? Math.max(...sc.map((x) => x[1])) : null, misses: R.filter((r) => r.proj >= 8 && !r.out).sort((a, b) => Math.abs(b.act - b.proj) - Math.abs(a.act - a.proj)).slice(0, 8).map((r) => ({ name: r.n, pos: r.pos, team: r.t, proj: r.proj, act: r.act })) }); return `week ${w} graded`;
     });
+  }
+  /** One archive step, away from kickoffs, so catching up on the season never slows a game day. */
+  async saveSeason(w) { if (this.age("archTry") < 9 * MIN || this.games(w).some((g) => Math.abs(g.kick - this.now()) < 3 * HOUR)) return; this.put("archTry", 1); await this.feed("Season archive", () => this.archive(w).catch((e) => `couldn't add a week just now, will try again (${String(e.message || e).slice(0, 80)})`)); }
+  /** Keep every team's lineup and every player's real score, one finished week at a time, back to week 1. Never a week that's still being played. */
+  async archive(w) {
+    const done = (v) => { const G = this.games(v); return G.length && this.now() > G.at(-1).kick + 10 * HOUR; }, todo = []; for (let v = 1; v <= Math.min(w, 18); v++) if (!this.get("lineups:" + v) && done(v)) todo.push(v);
+    const note = () => { const n = this.sql.exec("SELECT COUNT(*) c FROM kv WHERE k LIKE 'lineups:%'").one().c; return `every team's lineup and every score saved for ${n} finished week${n === 1 ? "" : "s"}`; }; if (!todo.length) return note();
+    const K = this.get("archSkip", {}), v = todo.sort((a, b) => (K[a] || 0) - (K[b] || 0) || b - a)[0], wr = (await this.mfl("weeklyResults", { W: v })).weeklyResults || {}, T = {}; for (const f of [...list(wr.matchup).flatMap((m) => list(m.franchise)), ...list(wr.franchise)]) { const s = list(f.player).filter((p) => !p.status || p.status === "starter").map((p) => pad5(p.id)), ids = s.length ? s : String(f.starters || "").split(",").filter(Boolean).map(pad5); if (ids.length) T[pad(f.id)] = { score: num(f.score), ids }; }
+    const A = {}; for (const p of list((await this.mfl("playerScores", { W: v })).playerScores?.playerScore)) if (p.score !== "") A[pad5(p.id)] = num(p.score);
+    if (Object.keys(T).length < 2 || Object.keys(A).length < 150) { this.put("archSkip", { ...K, [v]: (K[v] || 0) + 1 }); return `week ${v} isn't ready on MFL yet, will try again. ${note()}`; }
+    this.put("scores:" + v, A); this.put("lineups:" + v, T); return note();
   }
   async report() { const w = this.week(); await this.settle(Math.min(w - 1, 18)); const L = this.games(w); if (L.length && this.now() > L.at(-1).kick + 10 * HOUR) await this.settle(w); const out = []; for (let i = 1; i <= 18; i++) { const g = this.get("grade:" + i); if (g) out.push(g); } return { week: w, weeks: out, feeds: this.get("feeds", {}), credits: this.get("credits"), now: this.now() }; }
 }
