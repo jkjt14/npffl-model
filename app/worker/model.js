@@ -6,7 +6,7 @@ import SEED from "./seed.js";
 import { newKeys, send } from "./push.js";
 import * as PO from "./challenge.js";
 import * as CK from "./checks.js";
-import EARLY from "../web/early.js"; import { bracket, usual } from "../web/h2h.js"; import { better, look, words } from "./nudge.js";
+import EARLY from "../web/early.js"; import { bracket, usual } from "../web/h2h.js"; import { habits, usesSolver } from "../web/habits.js"; import { better, look, words } from "./nudge.js";
 
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR, POS = { QB: "QB", RB: "RB", WR: "WR", TE: "TE", Def: "DEF", DEF: "DEF" };
 const PROPS = "player_pass_yds,player_pass_tds,player_rush_yds,player_receptions,player_reception_yds,player_anytime_td", COST = 6, KEEP = 30;
@@ -254,7 +254,13 @@ export class Model extends DurableObject {
   foe(w) {
     if (w < 16 || w > 18) return null; const S = { ...this.get("scoresNew", {}), ...this.get("scores", {}) }, L = this.get("live:" + w, { T: {}, pairs: [] }), m = L.pairs.find((p) => p.includes(this.me)), b = bracket(S, w).find((p) => p.includes(this.me)), id = (b || m)?.find((x) => x !== this.me), alt = b && m?.find((x) => x !== this.me); if (!id) return null;
     const t = L.T[id], avg = usual(S, id, w); if (avg == null) return null; const mine = Object.fromEntries((L.T[this.me]?.players || []).filter((p) => p.started).map((p) => [p.id, [p.pts, p.left]])), players = (t?.players || []).filter((p) => p.started).map((p) => ({ id: p.id, name: p.name, pos: p.pos, team: p.team, pts: p.pts, left: p.left, proj: p.proj }));
-    return { id, name: this.get("names", {})[id] || id, avg, from: b ? "bracket" : "mfl", other: alt && alt !== id ? this.get("names", {})[alt] || alt : null, hid: players.length ? t.toPlay : 9, players, mine };
+    return { id, name: this.get("names", {})[id] || id, avg, from: b ? "bracket" : "mfl", other: alt && alt !== id ? this.get("names", {})[alt] || alt : null, hid: players.length ? t.toPlay : 9, players, mine, habits: this.habits(id, w) };
+  }
+  /** How a playoff opponent usually builds a lineup, from finished weeks only. */
+  habits(id, w) {
+    if (w < 16 || w > 18 || id === this.me) return null; const W = {}; for (let k = 1; k < w; k++) { const L = this.get("lineups:" + k); if (L) W[k] = Object.fromEntries(Object.entries(L).map(([f, t]) => [f, t.ids])); }
+    const P = this.get("now:" + w, []), best = {}; if (usesSolver(id)) { const at = this.now() - this.age("now:" + w); if (this.near?.[0] !== at) { const c = {}, L = bestLineups(P.filter((p) => !p.out && p.proj > 0), { k: 60, within: 2.5 }); for (const l of L) for (const i of l.ids) c[i] = (c[i] || 0) + 1 / L.length; this.near = [at, c]; } Object.assign(best, this.near[1]); }
+    return habits(W, this.get("players", {}), P, id, w, best);
   }
 
   /* ---------- alerts ---------- */
@@ -375,7 +381,7 @@ export class Model extends DurableObject {
       for (const m of list(ls.matchup)) { const f = list(m.franchise).map(add); if (f.length === 2) pairs.push(f); } list(ls.franchise).forEach((f) => { if (!T[pad(f.id)]) add(f); }); this.put("live:" + w, { T, pairs });
     });
     const S = this.get("sal:" + w, {}), left = [...P.values()].filter((p) => p.kick > now && !p.out);
-    const L = this.get("live:" + w, { T: {}, pairs: [] }), teams = Object.values(L.T).map((t) => { let m = t.score, v = 0, open = 0; for (const p of t.players) { const pr = p.proj ?? 4; if (p.left > 0) { m += pr * p.left; v += playerSD(p.pos, pr) ** 2 * p.left; } if (!p.started) open++; } const hid = t.id === this.me ? Math.max(0, t.toPlay - open) : t.toPlay; let guess = null, combos = null; if (t.id !== this.me && hid) { const g = guessHidden(left, t.players.map((p) => ({ pos: p.pos, sal: S[p.id] })), hid); if (g) { m += g.exp; v += g.sd2; combos = g.combos; guess = g.players.map((x) => ({ name: P.get(x.id).name, pos: P.get(x.id).pos, proj: P.get(x.id).proj, p: x.p })); } else { m += hid * 11; v += hid * 49; } } else { m += hid * 11; v += hid * 49; }
+    const L = this.get("live:" + w, { T: {}, pairs: [] }), teams = Object.values(L.T).map((t) => { let m = t.score, v = 0, open = 0; for (const p of t.players) { const pr = p.proj ?? 4; if (p.left > 0) { m += pr * p.left; v += playerSD(p.pos, pr) ** 2 * p.left; } if (!p.started) open++; } const hid = t.id === this.me ? Math.max(0, t.toPlay - open) : t.toPlay; let guess = null, combos = null; if (t.id !== this.me && hid) { const g = guessHidden(left, t.players.map((p) => ({ pos: p.pos, team: p.team, sal: S[p.id] })), hid, this.habits(t.id, w)); if (g) { m += g.exp; v += g.sd2; combos = g.combos; guess = g.players.map((x) => ({ name: P.get(x.id).name, pos: P.get(x.id).pos, proj: P.get(x.id).proj, p: x.p })); } else { m += hid * 11; v += hid * 49; } } else { m += hid * 11; v += hid * 49; }
       return { ...t, hid, exp: m, sd: Math.sqrt(v), guess, combos }; });
     const by = Object.fromEntries(teams.map((t) => [t.id, t])), pr = L.pairs.find((p) => p.includes(this.me)), opp = pr && by[pr.find((x) => x !== this.me)], me = by[this.me], beat = (e, v) => { const s = Math.hypot(me.sd, Math.sqrt(Math.max(0, v))); return s > 0.01 ? normCdf((me.exp - e) / s) : me.exp > e ? 1 : 0; };
     let chance = null; if (opp && me) { if (opp.combos) { const g0 = opp.combos.reduce((a, c) => a + c[0], 0), ge = opp.combos.reduce((a, c) => a + c[0] * c[1], 0) / g0, gv = opp.combos.reduce((a, c) => a + c[0] * (c[2] + c[1] * c[1]), 0) / g0 - ge * ge, e = opp.exp - ge, v = Math.max(0, opp.sd ** 2 - gv); chance = opp.combos.reduce((a, [p, x, y]) => a + p * beat(e + x, v + y), 0) / g0; } else chance = beat(opp.exp, opp.sd ** 2); }

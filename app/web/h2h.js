@@ -9,14 +9,14 @@ const SPREAD = 22, spread = (p) => (p.pos === "DEF" ? 4.4 : playerSD(p.pos, p.pr
 
 // How often a typical owner starts each player, from projection and price (2026 lineups, weeks 1-15).
 const START = { QB: [0.544, 1.686, 1], RB: [0.374, 1.365, 2.65], WR: [0.487, 1.216, 2.95], TE: [0.664, 2.108, 1.1], DEF: [0.768, 2.52, 0.95] };
-export function field(pool) {
-  const out = {}; for (const [pos, [b, price, spots]] of Object.entries(START)) { const L = pool.filter((p) => p.pos === pos && p.proj >= 2 && !p.out), u = L.map((p) => b * (p.proj - price * p.sal / 1000)), top = Math.max(...u, -1e9), e = u.map((x) => Math.exp(x - top)), t = e.reduce((a, x) => a + x, 0) || 1; L.forEach((p, i) => (out[p.id] = Math.min(0.35, e[i] / t * spots))); } return out;
+export function field(pool, z = null) {
+  const out = {}; for (const [pos, [b, price, spots]] of Object.entries(START)) { const L = pool.filter((p) => p.pos === pos && p.proj >= 2 && !p.out), u = L.map((p) => b * (p.proj - price * p.sal / 1000) + (z?.[p.id] || 0)), top = Math.max(...u, -1e9), e = u.map((x) => Math.exp(x - top)), t = e.reduce((a, x) => a + x, 0) || 1; L.forEach((p, i) => (out[p.id] = Math.min(z ? 0.6 : 0.35, e[i] / t * spots))); } return out;
 }
 /** foe = { avg, hid, players: [started ones only: {id, pos, team, pts, left, proj}], mine: {id: [points, share of game left]} } */
 export function setup(pool, foe, now) {
-  const by = new Map(pool.map((p) => [p.id, p])), known = foe.players.map((p) => ({ ...p, opp: by.get(p.id)?.opp, sal: by.get(p.id)?.sal })), hid = foe.hid; let mean = foe.avg, sd2 = SPREAD ** 2, own = field(pool);
+  const by = new Map(pool.map((p) => [p.id, p])), known = foe.players.map((p) => ({ ...p, opp: by.get(p.id)?.opp, sal: by.get(p.id)?.sal })), hid = foe.hid; let mean = foe.avg, sd2 = SPREAD ** 2, own = field(pool, foe.habits?.z);
   if (known.length) {
-    const g = hid ? guessHidden(pool.filter((p) => p.kick > now && !p.out), known, hid) : null; sd2 = hid ? (g ? g.sd2 : hid * 54) : 0; if (g?.combos) { own = {}; for (const x of g.players) own[x.id] = x.p; }
+    const g = hid ? guessHidden(pool.filter((p) => p.kick > now && !p.out), known, hid, foe.habits) : null; sd2 = hid ? (g ? g.sd2 : hid * 54) : 0; if (g?.combos) { own = {}; for (const x of g.players) own[x.id] = x.p; }
     mean = known.reduce((a, p) => a + p.pts + (p.proj ?? 4) * p.left, 0) + (hid ? (g ? g.exp : hid * 11) : 0);
   } else if (!hid) return null;
   return { by, known: known.filter((p) => p.left > 0).map((p) => ({ ...p, proj: p.proj ?? 4 })), hid, mean, sd2, own, mine: foe.mine || {}, now };

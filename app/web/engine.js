@@ -1,5 +1,5 @@
 // The NPFFL engine, shared by the cloud service and the phone. Mirrors the Python in /engine (app/test checks they agree).
-export const VERSION = "1.18";      // raise with every release: the phone reloads itself when the server is newer
+export const VERSION = "1.19";      // raise with every release: the phone reloads itself when the server is newer
 // Messages that mean "not posted yet", not "broken"
 export const WAIT = /still last week|no prop lines|isn't set|salaries on MFL yet|MFL projections yet|aren't final|no lineup posted/;
 const NEG = -1e9;
@@ -217,13 +217,14 @@ export const playerSD = (pos, p) => ({ QB: 7.2, RB: 3.6 + 0.3 * p, WR: 3.4 + 0.3
 // $200 or less, so salary left says a lot. Replayed on 2026 weeks 1-15: names the player 88% of the time with one left,
 // 62% of players with two, 44% with three. With four or more only the expected points are usable.
 const LEAST = { QB: 1, RB: 2, WR: 3, TE: 1, DEF: 1 };
-export function guessHidden(pool, started, n) {
+export function guessHidden(pool, started, n, hab = null) {
   if (!(n > 0) || started.length + n !== 9 || started.some((p) => !(p.sal > 0) || !(p.pos in MOST))) return null;
   const left = CAP - started.reduce((a, p) => a + p.sal, 0), cnt = {}; for (const p of started) cnt[p.pos] = (cnt[p.pos] || 0) + 1;
   if (n > 3) { const m = Math.max(4 * n, -4.1 * n + 2.24 * left / 1000); return { exp: m, sd2: 49 * n, players: [], combos: null }; }
   const room = (k) => MOST[k] - (cnt[k] || 0); let P = pool.filter((p) => p.pos in MOST && room(p.pos) > 0 && p.sal <= left && p.proj >= 3).sort((a, b) => b.proj - a.proj); if (n === 3) P = P.slice(0, 70);
+  const use = hab && n > 1 ? hab : null, qb = started.find((p) => p.pos === "QB"), pairs = (L) => { const q = qb || L.find((p) => p.pos === "QB"), y = (p) => (p.pos === "WR" || p.pos === "TE") && p.team === q?.team; return q?.team && (started.some(y) || L.some(y)); }, own = () => (use ? 1.25 * pick.reduce((a, p) => a + (use.z[p.id] || 0), 0) + (pairs(pick) ? 1.5 * use.pair : 0) : 0);
   const C = [], pick = [], walk = (i, sal, v) => {
-    if (pick.length === n) { const c = { ...cnt }; for (const p of pick) c[p.pos] = (c[p.pos] || 0) + 1; for (const k in MOST) if ((c[k] || 0) < LEAST[k] || (c[k] || 0) > MOST[k]) return; const un = (left - sal) / 1000; C.push({ ids: pick.map((p) => p.id), v, var: pick.reduce((a, p) => a + playerSD(p.pos, p.proj) ** 2, 0), u: 0.532 * v - 1.099 * un - 6.843 * Math.min(un, 0.5) }); return; }
+    if (pick.length === n) { const c = { ...cnt }; for (const p of pick) c[p.pos] = (c[p.pos] || 0) + 1; for (const k in MOST) if ((c[k] || 0) < LEAST[k] || (c[k] || 0) > MOST[k]) return; const un = (left - sal) / 1000; C.push({ ids: pick.map((p) => p.id), v, var: pick.reduce((a, p) => a + playerSD(p.pos, p.proj) ** 2, 0), u: 0.532 * v - 1.099 * un - 6.843 * Math.min(un, 0.5) + own() }); return; }
     for (let j = i; j < P.length; j++) if (sal + P[j].sal <= left) { pick.push(P[j]); walk(j + 1, sal + P[j].sal, v + P[j].proj); pick.pop(); }
   };
   walk(0, 0, 0); if (!C.length) return null;
